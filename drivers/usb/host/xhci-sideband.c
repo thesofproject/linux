@@ -184,6 +184,49 @@ out_unlock:
 	return ret;
 }
 
+static bool
+sideband_host_supports_type(struct xhci_sideband *sb)
+{
+	u32 prop = 0;
+	int ret;
+
+	if (sb->type == XHCI_SIDEBAND_VENDOR)
+		return true;
+
+	/* xHCI 1.2 and later can support GSC bit in hcc_params2 register */
+	if (sb->xhci->hci_version < 0x120 || !(sb->xhci->hcc_params2 & HCC2_GSC))
+		return false;
+
+	ret = xhci_enum_ext_properties(sb->xhci, &prop);
+	if (ret)
+		return false;
+
+	if (sb->type == XHCI_SIDEBAND_AUDIO) {
+		if (!(prop & PROP_ECI_AUDIO))
+			return false;
+
+		return true;
+	}
+
+	return false;
+}
+
+/* Caller must hold sb->mutex */
+static int
+__xhci_sideband_remove_endpoint(struct xhci_sideband *sb, unsigned int ep_index)
+{
+	int ret = 0;
+
+	lockdep_assert_held(&sb->mutex);
+
+	if (sb->type == XHCI_SIDEBAND_VENDOR)
+		ret = sideband_stop_endpoint_sync(sb, ep_index, true);
+
+	sb->eps[ep_index] = NULL;
+
+	return ret;
+}
+
 /* Caller must hold sb->mutex */
 static void
 __xhci_sideband_remove_interrupter(struct xhci_sideband *sb)
@@ -251,6 +294,9 @@ xhci_sideband_add_endpoint(struct xhci_sideband *sb,
 	if (sb->eps[ep_index])
 		return -EBUSY;
 
+	if (sb->type == XHCI_SIDEBAND_AUDIO)
+		return -EINVAL;
+
 	/*
 	 * Note, we don't know the DMA mask of the audio DSP device, if its
 	 * smaller than for xhci it won't be able to access the endpoint ring
@@ -297,16 +343,12 @@ xhci_sideband_remove_endpoint(struct xhci_sideband *sb,
 			      struct usb_host_endpoint *host_ep)
 {
 	unsigned int ep_index;
-	int ret;
 
 	guard(mutex)(&sb->mutex);
 
 	ep_index = xhci_get_endpoint_index(&host_ep->desc);
 
-	ret = sideband_stop_endpoint_sync(sb, ep_index, true);
-	sb->eps[ep_index] = NULL;
-
-	return ret;
+	return __xhci_sideband_remove_endpoint(sb, ep_index);
 }
 EXPORT_SYMBOL_GPL(xhci_sideband_remove_endpoint);
 
@@ -504,12 +546,8 @@ xhci_sideband_register(struct usb_interface *intf, enum xhci_sideband_type type,
 	struct xhci_virt_device *vdev;
 	struct xhci_sideband *sb;
 
-	/*
-	 * Make sure the usb device is connected to a xhci controller.  Fail
-	 * registration if the type is anything other than  XHCI_SIDEBAND_VENDOR,
-	 * as this is the only type that is currently supported by xhci-sideband.
-	 */
-	if (!udev->slot_id || type != XHCI_SIDEBAND_VENDOR)
+	/* Make sure the usb device is connected to a xhci controller. */
+	if (!udev->slot_id)
 		return NULL;
 
 	sb = kzalloc_node(sizeof(*sb), GFP_KERNEL, dev_to_node(hcd->self.sysdev));
@@ -517,28 +555,33 @@ xhci_sideband_register(struct usb_interface *intf, enum xhci_sideband_type type,
 		return NULL;
 
 	mutex_init(&sb->mutex);
+	sb->type = type;
+	sb->xhci = xhci;
+	sb->udev = udev;
+	sb->intf = intf;
+	sb->notify_client = notify_client;
+
+	if (!sideband_host_supports_type(sb)) {
+		dev_info(&udev->dev, "xHCI host not sideband capable\n");
+		kfree(sb);
+		return NULL;
+	}
 
 	/* check this device isn't already controlled via sideband */
-	spin_lock_irq(&xhci->lock);
+	guard(spinlock_irqsave)(&xhci->lock);
 
 	vdev = xhci->devs[udev->slot_id];
 
 	if (!vdev || vdev->sideband) {
 		xhci_warn(xhci, "XHCI sideband for slot %d already in use\n",
 			  udev->slot_id);
-		spin_unlock_irq(&xhci->lock);
 		kfree(sb);
 		return NULL;
 	}
 
-	sb->xhci = xhci;
-	sb->udev = udev;
-	sb->intf = intf;
-	sb->type = type;
-	sb->notify_client = notify_client;
 	vdev->sideband = sb;
 
-	spin_unlock_irq(&xhci->lock);
+	dev_dbg(&udev->dev, "Registered for sideband use\n");
 
 	return sb;
 }
@@ -558,6 +601,7 @@ void
 xhci_sideband_unregister(struct xhci_sideband *sb)
 {
 	struct xhci_virt_device *vdev;
+	struct usb_device *udev;
 	struct xhci_hcd *xhci;
 	int i;
 
@@ -565,15 +609,15 @@ xhci_sideband_unregister(struct xhci_sideband *sb)
 		return;
 
 	xhci = sb->xhci;
+	udev = sb->udev;
 
 	mutex_lock(&sb->mutex);
 
 	for (i = 0; i < EP_CTX_PER_DEV; i++) {
-		if (sb->eps[i]) {
-			sideband_stop_endpoint_sync(sb, i, true);
-			sb->eps[i] = NULL;
-		}
+		if (sb->eps[i])
+			__xhci_sideband_remove_endpoint(sb, i);
 	}
+
 	__xhci_sideband_remove_interrupter(sb);
 
 	spin_lock_irq(&xhci->lock);
@@ -585,6 +629,8 @@ xhci_sideband_unregister(struct xhci_sideband *sb)
 	spin_unlock_irq(&xhci->lock);
 
 	mutex_unlock(&sb->mutex);
+
+	dev_dbg(&udev->dev, "sideband unregistered\n");
 
 	kfree(sb);
 }
