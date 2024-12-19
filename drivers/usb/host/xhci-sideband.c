@@ -14,6 +14,39 @@
 #include "xhci.h"
 
 /* sideband internal helpers */
+static int
+sideband_res_id_to_ep_index(struct xhci_sideband *sb, unsigned int res_id)
+{
+	int i;
+
+	if (res_id == 0)
+		return -EINVAL;
+
+	for (i = 0; i < EP_CTX_PER_DEV; i++) {
+		if (sb->eps_res_id[i] == res_id)
+			return i;
+	}
+
+	return -ENODEV;
+}
+
+static bool
+sideband_endpoint_belongs(struct xhci_sideband *sb,
+			  struct usb_host_endpoint *host_ep)
+{
+	unsigned int epnum;
+
+	if (!sb || !host_ep)
+		return false;
+
+	epnum = usb_endpoint_num(&host_ep->desc);
+
+	if (usb_endpoint_dir_in(&host_ep->desc))
+		return sb->udev->ep_in[epnum] == host_ep;
+
+	return sb->udev->ep_out[epnum] == host_ep;
+}
+
 static struct sg_table *
 xhci_ring_to_sgtable(struct xhci_sideband *sb, struct xhci_ring *ring)
 {
@@ -111,6 +144,62 @@ sideband_to_ep(struct xhci_sideband *sb, unsigned int ep_index)
 }
 
 /*
+ * Validate sb->type, eci, and subtype combination for get ext property commands
+ * Returns false on eci 0, the special case used to list supported capabilities
+ */
+static bool
+sideband_supported_subtype(struct xhci_sideband *sb, u32 eci, u32 subtype)
+{
+	if (sb->type == XHCI_SIDEBAND_AUDIO) {
+		if (eci != PROP_ECI_AUDIO)
+			return false;
+
+		switch (subtype) {
+		case AUDIO_SUBTYPE_GET_RES:
+			return true;
+		}
+	}
+
+	return false;
+}
+
+static struct xhci_command *
+sideband_submit_get_ext_property(struct xhci_sideband *sb, u32 ep_id, u32 eci,
+				 u32 subtype)
+{
+	struct xhci_command *cmd;
+	unsigned long flags;
+	u32 slot_id = 0;
+	int ret;
+
+	if (!sideband_supported_subtype(sb, eci, subtype))
+		return ERR_PTR(-EINVAL);
+
+	cmd = xhci_alloc_command_with_ctx(sb->xhci, true, GFP_KERNEL);
+	if (!cmd)
+		return ERR_PTR(-ENOMEM);
+
+	spin_lock_irqsave(&sb->xhci->lock, flags);
+
+	ret = xhci_queue_get_ext_property(sb->xhci, cmd, slot_id, ep_id,
+					  eci, subtype);
+	if (ret)
+		goto err_unlock;
+
+	xhci_ring_cmd_db(sb->xhci);
+
+	spin_unlock_irqrestore(&sb->xhci->lock, flags);
+
+	return cmd;
+
+err_unlock:
+	spin_unlock_irqrestore(&sb->xhci->lock, flags);
+	xhci_free_command(sb->xhci, cmd);
+
+	return ERR_PTR(ret);
+}
+
+/*
  * Synchronous xHCI stop endpoint helper. Issues a stop endpoint command and
  * waits for the command completion before returning. This does not call
  * xhci_handle_cmd_stop_ep(), which has additional handling for 'context error'
@@ -184,13 +273,48 @@ out_unlock:
 	return ret;
 }
 
+static int
+sideband_get_resource_count(struct xhci_sideband *sb, u32 eci, u32 *res_count)
+{
+	struct xhci_extprop_res_ctx *ctx;
+	struct xhci_command *cmd;
+	int ret = 0;
+
+	if (!sideband_supported_subtype(sb, eci, AUDIO_SUBTYPE_GET_RES))
+		return -EINVAL;
+
+	cmd = sideband_submit_get_ext_property(sb, 0, eci,
+					       AUDIO_SUBTYPE_GET_RES);
+	if (IS_ERR(cmd))
+		return PTR_ERR(cmd);
+
+	wait_for_completion(cmd->completion);
+
+	if (cmd->status == COMP_SUCCESS) {
+		ctx = (struct xhci_extprop_res_ctx *)cmd->in_ctx->bytes;
+		*res_count = ctx->res_count;
+	} else {
+		ret = -EIO;
+	}
+
+	xhci_free_command(sb->xhci, cmd);
+
+	return ret;
+}
+
 static bool
 sideband_host_supports_type(struct xhci_sideband *sb)
 {
+	u32 res_count = 0;
 	u32 prop = 0;
 	int ret;
 
 	if (sb->type == XHCI_SIDEBAND_VENDOR)
+		return true;
+
+	/* fastpath, audio sideband checks are done once resource limit is set */
+	if (sb->type == XHCI_SIDEBAND_AUDIO &&
+	    READ_ONCE(sb->xhci->sideband_idr.id_lim.max))
 		return true;
 
 	/* xHCI 1.2 and later can support GSC bit in hcc_params2 register */
@@ -204,6 +328,12 @@ sideband_host_supports_type(struct xhci_sideband *sb)
 	if (sb->type == XHCI_SIDEBAND_AUDIO) {
 		if (!(prop & PROP_ECI_AUDIO))
 			return false;
+
+		ret = sideband_get_resource_count(sb, PROP_ECI_AUDIO, &res_count);
+		if (ret || !res_count)
+			return false;
+
+		WRITE_ONCE(sb->xhci->sideband_idr.id_lim.max, res_count);
 
 		return true;
 	}
@@ -241,6 +371,140 @@ __xhci_sideband_remove_interrupter(struct xhci_sideband *sb)
 }
 
 /* sideband api functions */
+
+/**
+ * xhci_sideband_alloc_resource_id - reserve a resource id to offload an endpoint
+ * @sb: sideband instance for this usb device
+ * @host_ep: usb host endpoint
+ * @min: lowest resource id acceptable to the caller, 0 for no preference
+ * @max: highest resource id acceptable to the caller, 0 for no preference
+ *
+ * Reserves a sideband resource id for this endpoint from the limited set of
+ * xHC resource ids. Only valid for XHCI_SIDEBAND_AUDIO sideband types.
+ * Once an endpoint has a valid resource id then it can be assigned to audio
+ * sideband by calling xhci_sideband_add_endpoint()
+ *
+ * The xHC limits which resources an endpoint of a direction may use. An
+ * offload engine which ties a function to particular resources narrows that
+ * further with @min and @max, which have to lie within the xHC's limits for
+ * the endpoint; the first free resource of the intersection is reserved.
+ * With both 0 the first free resource the xHC allows is reserved.
+ *
+ * An endpoint holds one reservation at a time; it has to be released with
+ * xhci_sideband_free_resource_id() before another one can be made.
+ *
+ * Returns: positive resource id on success, -EBUSY if all resources of the
+ * range are taken or the endpoint already holds a reservation, negative
+ * error otherwise.
+ */
+int
+xhci_sideband_alloc_resource_id(struct xhci_sideband *sb,
+				struct usb_host_endpoint *host_ep,
+				unsigned int min, unsigned int max)
+{
+	struct xhci_sideband_idr *res;
+	struct xa_limit lim;
+	unsigned int ep_index;
+	unsigned int res_id;
+	int ret;
+
+	if (!sideband_endpoint_belongs(sb, host_ep))
+		return -EINVAL;
+
+	guard(mutex)(&sb->mutex);
+
+	if (sb->type != XHCI_SIDEBAND_AUDIO)
+		return -EINVAL;
+
+	ep_index = xhci_get_endpoint_index(&host_ep->desc);
+	res = &sb->xhci->sideband_idr;
+	lim = res->id_lim;
+
+	/*
+	 * Intel xHC hardware limits resource IDs 1 and 2 to output endpoints.
+	 * IDs 3 and above are reserved for input endpoints.
+	 */
+	if (sb->xhci->quirks & XHCI_INTEL_HOST) {
+		if (usb_endpoint_dir_out(&host_ep->desc))
+			lim.max = min(lim.max, 2);
+		else
+			lim.min = 3;
+	}
+
+	if (min) {
+		if (min < lim.min || min > lim.max)
+			return -EINVAL;
+		lim.min = min;
+	}
+
+	if (max) {
+		if (max < lim.min || max > lim.max)
+			return -EINVAL;
+		lim.max = max;
+	}
+
+	if (sb->eps_res_id[ep_index]) {
+		dev_dbg(&sb->udev->dev, "ep %u already holds resource id %u\n",
+			ep_index, sb->eps_res_id[ep_index]);
+		return -EBUSY;
+	}
+
+	ret = xa_alloc(&res->id_xa, &res_id, sb, lim, GFP_KERNEL);
+	if (ret)
+		return ret;
+
+	sb->eps_res_id[ep_index] = res_id;
+
+	dev_dbg(&sb->udev->dev, "allocated sideband resource %u for ep %u\n",
+		res_id, ep_index);
+
+	return res_id;
+}
+EXPORT_SYMBOL_GPL(xhci_sideband_alloc_resource_id);
+
+/**
+ * xhci_sideband_free_resource_id - release a resource id
+ * @sb: sideband instance for this usb device
+ * @res_id: resource id to free
+ *
+ * Free a previously reserved sideband resource id, making it available for
+ * endpoints. Don't release the resource id if the endpoint is in active
+ * sideband use.
+ *
+ * Returns: 0 on success, negative error otherwise.
+ */
+int
+xhci_sideband_free_resource_id(struct xhci_sideband *sb,
+			       unsigned int res_id)
+{
+	struct xhci_sideband_idr *res;
+	int ep_index;
+
+	if (!sb)
+		return -EINVAL;
+
+	res = &sb->xhci->sideband_idr;
+
+	guard(mutex)(&sb->mutex);
+
+	ep_index = sideband_res_id_to_ep_index(sb, res_id);
+	if (ep_index < 0)
+		return -ENODEV;
+
+	if (sb != xa_load(&res->id_xa, res_id))
+		return -ENODEV;
+	if (sb->eps[ep_index])
+		return -EBUSY;
+
+	xa_erase(&res->id_xa, res_id);
+	sb->eps_res_id[ep_index] = 0;
+
+	dev_dbg(&sb->udev->dev, "erase ep %u resource id %u\n",
+		ep_index, res_id);
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(xhci_sideband_free_resource_id);
 
 /**
  * xhci_sideband_notify_ep_ring_free - notify client of xfer ring free
@@ -288,6 +552,9 @@ xhci_sideband_add_endpoint(struct xhci_sideband *sb,
 	int ret = 0;
 
 	guard(mutex)(&sb->mutex);
+
+	if (!sideband_endpoint_belongs(sb, host_ep))
+		return -EINVAL;
 
 	ep_index = xhci_get_endpoint_index(&host_ep->desc);
 
@@ -603,6 +870,7 @@ xhci_sideband_unregister(struct xhci_sideband *sb)
 	struct xhci_virt_device *vdev;
 	struct usb_device *udev;
 	struct xhci_hcd *xhci;
+	int res_id;
 	int i;
 
 	if (!sb)
@@ -616,6 +884,16 @@ xhci_sideband_unregister(struct xhci_sideband *sb)
 	for (i = 0; i < EP_CTX_PER_DEV; i++) {
 		if (sb->eps[i])
 			__xhci_sideband_remove_endpoint(sb, i);
+
+		if (sb->type != XHCI_SIDEBAND_AUDIO)
+			continue;
+
+		res_id = sb->eps_res_id[i];
+		if (res_id && sb == xa_load(&xhci->sideband_idr.id_xa, res_id)) {
+			dev_dbg(&udev->dev, "erase ep %u res_id %u\n",
+				i, res_id);
+			xa_erase(&xhci->sideband_idr.id_xa, res_id);
+		}
 	}
 
 	__xhci_sideband_remove_interrupter(sb);
