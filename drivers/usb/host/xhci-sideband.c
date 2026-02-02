@@ -10,6 +10,7 @@
 
 #include <linux/usb/xhci-sideband.h>
 #include <linux/dma-direct.h>
+#include <linux/pci.h>
 
 #include "xhci.h"
 
@@ -156,6 +157,7 @@ sideband_supported_subtype(struct xhci_sideband *sb, u32 eci, u32 subtype)
 
 		switch (subtype) {
 		case AUDIO_SUBTYPE_GET_RES:
+		case AUDIO_SUBTYPE_GET_EP_PROP:
 			return true;
 		}
 	}
@@ -180,6 +182,15 @@ sideband_submit_get_ext_property(struct xhci_sideband *sb, u32 ep_id, u32 eci,
 		return ERR_PTR(-ENOMEM);
 
 	spin_lock_irqsave(&sb->xhci->lock, flags);
+
+	/* validate vdev for commands that refer to a slot */
+	if (subtype == AUDIO_SUBTYPE_GET_EP_PROP) {
+		if (!sideband_to_vdev(sb)) {
+			ret = -ENODEV;
+			goto err_unlock;
+		}
+		slot_id = sb->udev->slot_id;
+	}
 
 	ret = xhci_queue_get_ext_property(sb->xhci, cmd, slot_id, ep_id,
 					  eci, subtype);
@@ -459,6 +470,85 @@ __xhci_sideband_remove_interrupter(struct xhci_sideband *sb)
 }
 
 /* sideband api functions */
+
+/**
+ * xhci_sideband_get_ep_properties - query xHC properties for an endpoint
+ * @sb: sideband instance for this usb device
+ * @host_ep: usb host endpoint
+ * @properties: returned properties.
+ *
+ * Return: 0 on success, negative error otherwise
+ */
+int
+xhci_sideband_get_ep_properties(struct xhci_sideband *sb,
+				struct usb_host_endpoint *host_ep,
+				struct xhci_sideband_ep_properties *properties)
+{
+	struct xhci_extprop_ep_ctx *ctx;
+	struct xhci_command *cmd;
+	unsigned int ep_index;
+	struct device *dev;
+	u32 ep_id;
+	int ret = 0;
+
+	guard(mutex)(&sb->mutex);
+
+	if (!sideband_endpoint_belongs(sb, host_ep))
+		return -EINVAL;
+
+	if (sb->type != XHCI_SIDEBAND_AUDIO || !properties)
+		return -EINVAL;
+
+	memset(properties, 0, sizeof(*properties));
+	ep_index = xhci_get_endpoint_index(&host_ep->desc);
+	dev = xhci_to_hcd(sb->xhci)->self.controller;
+	ep_id = ep_index + 1;
+
+	/* get the PCI B:D:F data of parent xHC */
+	if (dev_is_pci(dev)) {
+		struct pci_dev *pdev = to_pci_dev(dev);
+
+		properties->bus = pdev->bus->number;
+		properties->device = PCI_SLOT(pdev->devfn);
+		properties->function = PCI_FUNC(pdev->devfn);
+	}
+
+	scoped_guard(spinlock_irqsave, &sb->xhci->lock) {
+		/* vdev and its slot must still belong to this sideband */
+		if (!sideband_to_vdev(sb))
+			return -ENODEV;
+		properties->slot_id = sb->udev->slot_id;
+	}
+
+	properties->reserved_res_id = sb->eps_res_id[ep_index];
+
+	/* no resource id set for endpoint, don't query ep property */
+	if (properties->reserved_res_id == 0)
+		return 0;
+
+	cmd = sideband_submit_get_ext_property(sb, ep_id, PROP_ECI_AUDIO,
+					       AUDIO_SUBTYPE_GET_EP_PROP);
+	if (IS_ERR(cmd))
+		return PTR_ERR(cmd);
+
+	wait_for_completion(cmd->completion);
+
+	if (cmd->status == COMP_SUCCESS) {
+		ctx = (struct xhci_extprop_ep_ctx *)cmd->in_ctx->bytes;
+
+		properties->rh_port = ctx->rh_port;
+		properties->res_id = ctx->res_id;
+		properties->port_speed = ctx->port_speed_tt & 0xf;
+		properties->tt = !!(ctx->port_speed_tt & 0x10);
+	} else {
+		ret = -EIO;
+	}
+
+	xhci_free_command(sb->xhci, cmd);
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(xhci_sideband_get_ep_properties);
 
 /**
  * xhci_sideband_alloc_resource_id - reserve a resource id to offload an endpoint
