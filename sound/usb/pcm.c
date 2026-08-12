@@ -1312,6 +1312,49 @@ static int snd_usb_pcm_close(struct snd_pcm_substream *substream)
 	return 0;
 }
 
+/**
+ * snd_usb_offload_claim_substream - take a substream over for offloaded use
+ * @subs: the substream to claim
+ *
+ * Claims @subs on behalf of a DSP that drives the endpoints itself. It takes
+ * the same reference snd_usb_pcm_open() takes, so the two exclude each other:
+ * a claimed substream cannot be opened from user space, and a substream that
+ * user space already opened cannot be claimed.
+ *
+ * Return: 0 on success, -EBUSY if the substream is already in use.
+ */
+int snd_usb_offload_claim_substream(struct snd_usb_substream *subs)
+{
+	struct snd_usb_audio *chip = subs->stream->chip;
+
+	guard(mutex)(&chip->mutex);
+	if (subs->opened)
+		return -EBUSY;
+	subs->opened = 1;
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(snd_usb_offload_claim_substream);
+
+/**
+ * snd_usb_offload_release_substream - give a claimed substream back
+ * @subs: the substream to release
+ */
+void snd_usb_offload_release_substream(struct snd_usb_substream *subs)
+{
+	struct snd_usb_audio *chip = subs->stream->chip;
+
+	/* hw_params took the power domain to D0, put it back as close does */
+	scoped_class(snd_usb_lock, pm, chip) {
+		if (!pm.err)
+			snd_usb_pcm_change_state(subs, UAC3_PD_STATE_D1);
+	}
+
+	guard(mutex)(&chip->mutex);
+	subs->opened = 0;
+}
+EXPORT_SYMBOL_GPL(snd_usb_offload_release_substream);
+
 /* Since a URB can handle only a single linear buffer, we must use double
  * buffering when the data to be transferred overflows the buffer boundary.
  * To avoid inconsistencies when updating hwptr_done, we use double buffering
