@@ -100,6 +100,8 @@ struct sof_ipc4_llp_reading_slot {
 /* Number of GPDMA LLP Reading slots in FW Regs. */
 #define SOF_IPC4_MAX_LLP_GPDMA_READING_SLOTS	24
 
+#define SOF_IPC4_MAX_HOST_BYTE_CNT_SLOTS	2
+
 /* Number of Aggregated SNDW Reading slots in FW Regs. */
 #define SOF_IPC4_MAX_LLP_SNDW_READING_SLOTS	15
 
@@ -118,6 +120,7 @@ struct sof_ipc4_llp_reading_slot {
  * @rom_info: ROM info
  * @abi_ver: Version of the layout, set to the current FW_REGS_ABI_VER
  * @slave_core_sts: Slave core states
+ * @host_byte_cnt: Host DMA byte counter per host gateway, for DSPs without host DMA
  * @rsvd2: Reserved2
  * @pipeline_regs: State of pipelines attached to host output  gateways
  * @peak_vol_regs: State of PeakVol instances indexed by the PeakVol's instance_id
@@ -135,7 +138,10 @@ struct sof_ipc4_fw_registers {
 	u32 rom_info;
 	u32 abi_ver;
 	u8 slave_core_sts[SOF_IPC4_MAX_SUPPORTED_ADSP_CORES];
-	u32 rsvd2[6];
+
+	/* host byte counter per host gateway, carved out of rsvd2 */
+	u64 host_byte_cnt[SOF_IPC4_MAX_HOST_BYTE_CNT_SLOTS];
+	u32 rsvd2[2];
 
 	struct sof_ipc4_pipeline_registers
 		pipeline_regs[SOF_IPC4_MAX_PIPELINE_REG_SLOTS];
