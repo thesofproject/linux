@@ -885,6 +885,24 @@ static int sof_ipc4_pcm_dai_link_fixup(struct snd_soc_pcm_runtime *rtd,
 							    (char *)rtd->dai_link->name,
 							    params);
 
+	if (ipc4_copier->dai_type == SOF_DAI_IMX_SAI) {
+		struct snd_sof_dai_link *slink;
+		struct snd_sof_dai *sai;
+
+		list_for_each_entry(slink, &sdev->dai_link_list, list) {
+			if (strcmp(slink->link->name, rtd->dai_link->name))
+				continue;
+
+			list_for_each_entry(sai, &sdev->dai_list, list)
+				if (!strcmp(slink->link->name, sai->name))
+					sai->current_config = slink->default_hw_cfg_id;
+			break;
+		}
+
+		ipc4_ssp_dai_config_pcm_params_match(sdev, (char *)rtd->dai_link->name,
+						     params);
+	}
+
 	return 0;
 }
 
