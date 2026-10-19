@@ -1005,6 +1005,12 @@ xhci_sideband_register(struct usb_interface *intf, enum xhci_sideband_type type,
 	if (!udev->slot_id)
 		return NULL;
 
+	if (type == XHCI_SIDEBAND_AUDIO && (xhci->quirks & XHCI_INTEL_HOST) &&
+	    udev->parent->parent) {
+		dev_dbg(&udev->dev, "Intel Audio sideband not supported behind hub\n");
+		return NULL;
+	}
+
 	sb = kzalloc_node(sizeof(*sb), GFP_KERNEL, dev_to_node(hcd->self.sysdev));
 	if (!sb)
 		return NULL;
