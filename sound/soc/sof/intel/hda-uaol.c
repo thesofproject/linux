@@ -286,8 +286,8 @@ static void hda_uaol_stop_frontends(struct sof_intel_hda_dev *hdev,
 		 * frontends' teardown do not hand the stale pointer back to the
 		 * library, where a device reusing the address would match.
 		 */
-		stream->udev = NULL;
-		stream->be = NULL;
+		WRITE_ONCE(stream->udev, NULL);
+		WRITE_ONCE(stream->be, NULL);
 		snd_soc_dpcm_mutex_unlock(be);
 	}
 }
@@ -1024,9 +1024,10 @@ static int uaol_dai_start_stream(struct snd_pcm_substream *substream,
 			goto err_release;
 	}
 
-	stream->udev = udev;
 	stream->pcm_index = hw.pcm_index;
-	stream->be = substream;
+	/* these are read without the DPCM mutex by the trigger and by unplug handling */
+	WRITE_ONCE(stream->be, substream);
+	WRITE_ONCE(stream->udev, udev);
 
 	/*
 	 * The route control refuses a change once the stream is set here, and
@@ -1040,6 +1041,20 @@ static int uaol_dai_start_stream(struct snd_pcm_substream *substream,
 		uaol_dai_stop_stream(substream, stream);
 		return -EBUSY;
 	}
+
+	/*
+	 * Keep the endpoints stopped until the stream is started, see
+	 * uaol_dai_trigger(). A stream closed without ever being started is
+	 * not triggered at all, and its hw_free comes only after the DAI
+	 * copier has been freed and the link powered off.
+	 */
+	ret = usb_offload_quiesce_stream(hdev->uaol, udev, direction, hw.pcm_index);
+	if (ret) {
+		dev_err(cpu_dai->dev, "failed to stop the USB stream: %d\n", ret);
+		uaol_dai_stop_stream(substream, stream);
+		return ret;
+	}
+	stream->quiesced = true;
 
 	return 0;
 
@@ -1055,6 +1070,9 @@ static void uaol_dai_stop_stream(struct snd_pcm_substream *substream,
 	struct sof_intel_hda_dev *hdev = sdev->pdata->hw_pdata;
 	struct usb_device *udev = stream->udev;
 
+	/* a stream given up after a stop has nothing to restart */
+	stream->quiesced = false;
+
 	/* also after an unplug, which takes only the USB side away */
 	if (stream->fb_hext_stream)
 		uaol_dai_release_feedback(sdev, stream);
@@ -1062,8 +1080,8 @@ static void uaol_dai_stop_stream(struct snd_pcm_substream *substream,
 	if (!udev)
 		return;
 
-	stream->udev = NULL;
-	stream->be = NULL;
+	WRITE_ONCE(stream->udev, NULL);
+	WRITE_ONCE(stream->be, NULL);
 	usb_offload_release_stream(hdev->uaol, udev, stream->direction, stream->pcm_index);
 }
 
@@ -1218,23 +1236,59 @@ static int uaol_dai_prepare(struct snd_pcm_substream *substream,
  * only notice this driver gets that the stream will have to be reacquired.
  * The feedback link DMA is not the DAI's DMA data, so the common trigger
  * does not know about it and it is run from here, alongside the audio one.
+ *
+ * On the way down the xHCI endpoints are stopped right after the DSP has
+ * stopped the UAOL streams, not left to hw_free, which runs only after the
+ * DAI copier has been freed and the UAOL link powered off. An endpoint the
+ * controller keeps servicing past that point, the feedback IN endpoint in
+ * particular, has nowhere to deliver to and can lock up the controller.
+ * They are not stopped any earlier: a UAOL stream cannot go idle once the
+ * xHCI no longer services its endpoint, and the DSP times out stopping it.
+ *
+ * A stopped endpoint stays stopped, and the endpoints are acquired stopped,
+ * so every start restarts them before the DSP starts its side of the link:
+ * the first one, and one without a hw_free in between, as on the recovery
+ * from an xrun. The endpoints only run between a start and a stop.
  */
 static int uaol_dai_trigger(struct snd_pcm_substream *substream, int cmd,
 			    struct snd_soc_dai *cpu_dai)
 {
 	struct snd_sof_dev *sdev = dai_to_sdev(substream, cpu_dai);
-	struct hda_uaol_stream *stream = hda_uaol_stream_get(sdev->pdata->hw_pdata, cpu_dai);
+	struct sof_intel_hda_dev *hdev = sdev->pdata->hw_pdata;
+	struct hda_uaol_stream *stream = hda_uaol_stream_get(hdev, cpu_dai);
 	struct hdac_ext_stream *fb_hext_stream = NULL;
+	int direction = substream->stream;
+	struct usb_device *udev;
 	int ret;
 
 	if (!stream)
 		return hda_dai_trigger(substream, cmd, cpu_dai);
 
-	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
+	/*
+	 * An unplug clears it under the DPCM mutex, which the trigger does not
+	 * hold: look at it once, a device which went away in the meantime is
+	 * reported by the library.
+	 */
+	udev = READ_ONCE(stream->udev);
+
+	if (direction == SNDRV_PCM_STREAM_PLAYBACK)
 		fb_hext_stream = stream->fb_hext_stream;
 
 	if (cmd == SNDRV_PCM_TRIGGER_SUSPEND)
 		stream->suspended = true;
+
+	if (cmd == SNDRV_PCM_TRIGGER_START && stream->quiesced && udev) {
+		ret = usb_offload_restart_stream(hdev->uaol, udev, direction,
+						 stream->pcm_index);
+		if (ret) {
+			/* the data endpoint may have started, the stream did not */
+			usb_offload_quiesce_stream(hdev->uaol, udev, direction,
+						   stream->pcm_index);
+			return ret;
+		}
+
+		stream->quiesced = false;
+	}
 
 	if (fb_hext_stream &&
 	    (cmd == SNDRV_PCM_TRIGGER_START || cmd == SNDRV_PCM_TRIGGER_PAUSE_RELEASE))
@@ -1242,14 +1296,40 @@ static int uaol_dai_trigger(struct snd_pcm_substream *substream, int cmd,
 
 	ret = hda_dai_trigger(substream, cmd, cpu_dai);
 
-	/* nothing was started: do not leave the feedback stream running */
-	if (ret && fb_hext_stream &&
-	    (cmd == SNDRV_PCM_TRIGGER_START || cmd == SNDRV_PCM_TRIGGER_PAUSE_RELEASE))
-		snd_hdac_ext_stream_clear(fb_hext_stream);
+	/*
+	 * Only once the DSP has stopped its side: a UAOL stream whose endpoint
+	 * is no longer serviced cannot go idle. Restarting an endpoint which
+	 * did stop is harmless, so the stream counts as quiesced also when only
+	 * one of them could be stopped, and the failure is reported. A device
+	 * which has been unplugged in the meantime has nothing left to stop.
+	 */
+	if (!ret && (cmd == SNDRV_PCM_TRIGGER_STOP || cmd == SNDRV_PCM_TRIGGER_SUSPEND) &&
+	    udev) {
+		ret = usb_offload_quiesce_stream(hdev->uaol, udev, direction,
+						 stream->pcm_index);
+		if (ret == -ENODEV)
+			ret = 0;
+		stream->quiesced = true;
+	}
+
+	/*
+	 * A failed start is not rolled back on this DAI, ASoC only stops the
+	 * DAIs which did start, and the endpoints would run on into hw_free.
+	 * The DSP has not started its side of the link, stop them again, and
+	 * as on a stop before the feedback stream they deliver to.
+	 */
+	if (ret && cmd == SNDRV_PCM_TRIGGER_START && udev && !stream->quiesced) {
+		usb_offload_quiesce_stream(hdev->uaol, udev, direction,
+					   stream->pcm_index);
+		stream->quiesced = true;
+	}
 
 	if (fb_hext_stream &&
 	    (cmd == SNDRV_PCM_TRIGGER_STOP || cmd == SNDRV_PCM_TRIGGER_SUSPEND ||
-	     cmd == SNDRV_PCM_TRIGGER_PAUSE_PUSH))
+	     cmd == SNDRV_PCM_TRIGGER_PAUSE_PUSH ||
+	     /* nothing was started: do not leave the feedback stream running */
+	     (ret && (cmd == SNDRV_PCM_TRIGGER_START ||
+		      cmd == SNDRV_PCM_TRIGGER_PAUSE_RELEASE))))
 		snd_hdac_ext_stream_clear(fb_hext_stream);
 
 	return ret;
