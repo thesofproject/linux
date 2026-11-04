@@ -8,6 +8,8 @@
 
 #include <linux/device.h>
 #include <linux/errno.h>
+#include <linux/firmware.h>
+#include <linux/string.h>
 #include <sound/soc.h>
 #include <sound/soc-acpi.h>
 #include <sound/soc-topology.h>
@@ -17,6 +19,70 @@
 			  BIT(SND_SOC_ACPI_TPLG_DEVICE_SDCA_AMP) | \
 			  BIT(SND_SOC_ACPI_TPLG_DEVICE_SDCA_MIC))
 
+#define MAX_FEATURE_VARIANTS 16
+
+static char *function_variant[MAX_FEATURE_VARIANTS];
+static int function_variant_count;
+module_param_array(function_variant, charp, &function_variant_count, 0444);
+MODULE_PARM_DESC(function_variant,
+		 "Function topology variants as basename:variant pairs separated by commas; "
+		 "variant is appended before .tplg, e.g. sof-sdca-jack-id0:foo loads "
+		 "sof-sdca-jack-id0-foo.tplg");
+
+/*
+ * Return the variant topology file name if a variant is configured for
+ * tplg_file through the function_variant module parameter and the variant
+ * file exists, otherwise fall back to tplg_file.
+ */
+static char *get_variant_tplg_filename(struct device *dev, char *tplg_file)
+{
+	const char *basename = kbasename(tplg_file);
+	size_t ext_len = strlen(".tplg");
+	size_t len = strlen(basename);
+	int i;
+
+	if (!function_variant_count || len <= ext_len)
+		return tplg_file;
+
+	len -= ext_len;
+
+	for (i = 0; i < function_variant_count; i++) {
+		const char *entry = function_variant[i];
+		const char *separator = strchr(entry, ':');
+		const struct firmware *fw;
+		char *variant_file;
+		int ret;
+
+		if (!separator || separator == entry || !separator[1])
+			continue;
+
+		if (separator - entry != len || strncmp(entry, basename, len))
+			continue;
+
+		variant_file = devm_kasprintf(dev, GFP_KERNEL, "%.*s-%s.tplg",
+					      (int)(strlen(tplg_file) - ext_len),
+					      tplg_file, separator + 1);
+		if (!variant_file) {
+			dev_warn(dev, "Failed to allocate variant topology name, using %s\n",
+				 tplg_file);
+			break;
+		}
+
+		ret = firmware_request_nowarn(&fw, variant_file, dev);
+		if (!ret) {
+			release_firmware(fw);
+			devm_kfree(dev, tplg_file);
+			return variant_file;
+		}
+
+		dev_dbg(dev, "Variant topology %s not found, using %s\n",
+			variant_file, tplg_file);
+		devm_kfree(dev, variant_file);
+		break;
+	}
+
+	return tplg_file;
+}
 
 static int get_dmic_tplg_dev(struct device *dev, int dmic_num,
 			     int *tplg_dev, char **tplg_dev_name)
@@ -164,6 +230,8 @@ int sof_sdw_get_tplg_files(struct snd_soc_card *card, const struct snd_soc_acpi_
 		if (!tplg_file)
 			return -ENOMEM;
 
+		tplg_file = get_variant_tplg_filename(card->dev, tplg_file);
+
 		/* Check presence of sub-topologies */
 		if (!snd_soc_tplg_files_exist(card->dev, tplg_file)) {
 			devm_kfree(card->dev, tplg_file);
@@ -236,6 +304,8 @@ int sof_i2s_get_tplg_files(struct snd_soc_card *card, const struct snd_soc_acpi_
 							       dai_link->id, tplg_dev);
 		if (!tplg_file)
 			return -ENOMEM;
+
+		tplg_file = get_variant_tplg_filename(card->dev, tplg_file);
 
 		/* Check presence of sub-topologies */
 		if (!snd_soc_tplg_files_exist(card->dev, tplg_file)) {
