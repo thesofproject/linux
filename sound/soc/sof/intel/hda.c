@@ -1726,6 +1726,14 @@ static unsigned int hda_uaol_stream_num(struct snd_sof_dev *sdev, int direction)
 	if (sof_ipc4_uaol_get_stream_counts(sdev, 0, &playback, &capture))
 		return 0;
 
+	/*
+	 * And the FIFO it can lay out for them, checked once for both
+	 * directions: the UAOL DAI widgets would fail, and the topology load
+	 * with them, taking every other audio path down as well.
+	 */
+	if (sof_ipc4_uaol_get_fifo_size(sdev, 0, SNDRV_PCM_STREAM_PLAYBACK) < 0)
+		return 0;
+
 	return direction == SNDRV_PCM_STREAM_PLAYBACK ? playback : capture;
 }
 
