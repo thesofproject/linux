@@ -309,8 +309,10 @@ static int hdac_hda_dai_open(struct snd_pcm_substream *substream,
 	hda_stream = &pcm->stream[substream->stream];
 
 	ret = hda_stream->ops.open(hda_stream, hda_pvt->codec, substream);
-	if (ret < 0)
+	if (ret < 0) {
 		dev_err(dai->dev, "%s: failed %d\n", __func__, ret);
+		snd_hda_codec_pcm_put(pcm);
+	}
 
 	return ret;
 }
