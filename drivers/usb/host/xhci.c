@@ -5208,6 +5208,37 @@ static int xhci_disable_usb3_lpm_timeout(struct usb_hcd *hcd,
 }
 #endif	/* CONFIG_PM */
 
+int xhci_enum_ext_properties(struct xhci_hcd *xhci, u32 *prop)
+{
+	struct xhci_command *cmd;
+	unsigned long flags;
+	int ret;
+
+	cmd = xhci_alloc_command(xhci, true, GFP_KERNEL);
+	if (!cmd)
+		return -ENOMEM;
+
+	spin_lock_irqsave(&xhci->lock, flags);
+	ret = xhci_queue_get_ext_property(xhci, cmd, 0, 0, PROP_ECI_ALL, 0);
+	if (!ret)
+		xhci_ring_cmd_db(xhci);
+	spin_unlock_irqrestore(&xhci->lock, flags);
+
+	if (ret)
+		goto out_cmd;
+
+	wait_for_completion(cmd->completion);
+
+	if (cmd->status == COMP_SUCCESS)
+		*prop = cmd->comp_param;
+	else
+		ret = -EIO;
+out_cmd:
+	xhci_free_command(xhci, cmd);
+
+	return ret;
+}
+
 /*-------------------------------------------------------------------------*/
 
 /* Once a hub descriptor is fetched for a device, we need to update the xHC's
