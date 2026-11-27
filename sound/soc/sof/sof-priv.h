@@ -600,6 +600,8 @@ struct snd_sof_dev {
 
 	/* Intended power target of system suspend */
 	enum sof_system_suspend_state system_suspend_target;
+	/* streams are kept running, the DSP stays in D0 for the system suspend */
+	bool streams_kept_on_suspend;
 
 	/* DSP firmware boot */
 	wait_queue_head_t boot_wait;
