@@ -215,10 +215,35 @@ static int hdac_hda_dai_hw_params(struct snd_pcm_substream *substream,
 				  struct snd_soc_dai *dai)
 {
 	struct snd_soc_component *component = dai->component;
+	unsigned int channels = params_channels(params);
+	unsigned int rate = params_rate(params);
+	struct hda_pcm_stream *hda_stream;
 	struct hdac_hda_priv *hda_pvt;
 	unsigned int format_val;
+	struct hda_pcm *pcm;
 	unsigned int maxbps;
 	unsigned int bits;
+
+	hda_pvt = snd_soc_component_get_drvdata(component);
+	pcm = snd_soc_find_pcm_from_dai(hda_pvt, dai);
+	if (!pcm)
+		return -EINVAL;
+
+	hda_stream = &pcm->stream[substream->stream];
+
+	/*
+	 * The DAI driver advertises stub capabilities, so check the
+	 * BE parameters against what the codec stream actually supports.
+	 */
+	if (!(snd_pcm_rate_to_rate_bit(rate) & hda_stream->rates) ||
+	    channels < hda_stream->channels_min ||
+	    channels > hda_stream->channels_max) {
+		dev_err(dai->dev,
+			"%s: unsupported by codec, rate=%u, ch=%u (rates=%#x, ch=%u-%u)\n",
+			__func__, rate, channels, hda_stream->rates,
+			hda_stream->channels_min, hda_stream->channels_max);
+		return -EINVAL;
+	}
 
 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
 		maxbps = dai->driver->playback.sig_bits;
@@ -226,7 +251,6 @@ static int hdac_hda_dai_hw_params(struct snd_pcm_substream *substream,
 		maxbps = dai->driver->capture.sig_bits;
 	bits = snd_hdac_stream_format_bits(params_format(params), SNDRV_PCM_SUBFORMAT_STD, maxbps);
 
-	hda_pvt = snd_soc_component_get_drvdata(component);
 	format_val = snd_hdac_stream_format(params_channels(params), bits, params_rate(params));
 	if (!format_val) {
 		dev_err(dai->dev,
