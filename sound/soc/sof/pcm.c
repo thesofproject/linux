@@ -297,14 +297,23 @@ int sof_pcm_free_all_streams(struct snd_sof_dev *sdev)
 	return 0;
 }
 
-/* Check if the stream can be kept running with the DSP in D0i3 during S0ix */
-static bool sof_pcm_stream_can_ignore_suspend(struct snd_sof_dev *sdev,
-					      struct snd_sof_pcm *spcm, int dir)
+/*
+ * Check if the stream can be kept running with the DSP in D0i3 during S0ix.
+ *
+ * Only Wake-on-Voice (WoV) streams can be kept running. A WoV stream is:
+ * a capture stream,
+ * the CAPTURE_COMPATIBLE_D0I3 is set for the PCM,
+ * it is not a Deep Buffer stream.
+ *
+ * Historically the CAPTURE_COMPATIBLE_D0I3 token was added to mark the WoV
+ * stream with IPC3. With IPC4 the COMPATIBLE_D0I3 tokens are also used to mark
+ * the Deep Buffer streams, which can not be kept running.
+ */
+static bool sof_pcm_stream_can_ignore_suspend(struct snd_sof_pcm *spcm, int dir)
 {
-	const struct sof_ipc_pcm_ops *pcm_ops = sof_ipc_get_ops(sdev, pcm);
-
-	return pcm_ops && pcm_ops->d0i3_supported_in_s0ix &&
-	       spcm->stream[dir].d0i3_compatible;
+	return dir == SNDRV_PCM_STREAM_CAPTURE &&
+	       spcm->stream[dir].d0i3_compatible &&
+	       spcm->stream[dir].dsp_max_burst_size_in_ms <= 1;
 }
 
 static bool sof_pcm_stream_is_running(struct snd_pcm_substream *substream)
@@ -350,8 +359,7 @@ static void sof_pcm_stream_set_suspend_ignored(struct snd_sof_pcm *spcm, int dir
  *
  * Both directions of a PCM belong to the same FE rtd.
  */
-static struct snd_soc_pcm_runtime *sof_pcm_get_kept_rtd(struct snd_sof_dev *sdev,
-							struct snd_sof_pcm *spcm)
+static struct snd_soc_pcm_runtime *sof_pcm_get_kept_rtd(struct snd_sof_pcm *spcm)
 {
 	struct snd_soc_pcm_runtime *rtd = NULL;
 	int dir;
@@ -363,7 +371,7 @@ static struct snd_soc_pcm_runtime *sof_pcm_get_kept_rtd(struct snd_sof_dev *sdev
 			continue;
 
 		if (!sof_pcm_stream_is_running(substream) ||
-		    !sof_pcm_stream_can_ignore_suspend(sdev, spcm, dir))
+		    !sof_pcm_stream_can_ignore_suspend(spcm, dir))
 			return NULL;
 
 		rtd = snd_soc_substream_to_rtd(substream);
@@ -414,7 +422,7 @@ void sof_pcm_suspend_prepare(struct snd_sof_dev *sdev)
 		if (!s0ix)
 			continue;
 
-		rtd = sof_pcm_get_kept_rtd(sdev, spcm);
+		rtd = sof_pcm_get_kept_rtd(spcm);
 		if (!rtd)
 			continue;
 
