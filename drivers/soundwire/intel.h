@@ -222,6 +222,12 @@ static inline void sdw_intel_shim_wake(struct sdw_intel *sdw, bool wake_enable)
 		SDW_INTEL_OPS(sdw, shim_wake)(sdw, wake_enable);
 }
 
+static inline void sdw_intel_sync_arm_unlocked(struct sdw_intel *sdw)
+{
+	if (SDW_INTEL_CHECK_OPS(sdw, sync_arm_unlocked))
+		SDW_INTEL_OPS(sdw, sync_arm_unlocked)(sdw);
+}
+
 static inline void sdw_intel_sync_arm(struct sdw_intel *sdw)
 {
 	if (SDW_INTEL_CHECK_OPS(sdw, sync_arm))
