@@ -26,11 +26,15 @@ int intel_start_bus(struct sdw_intel *sdw)
 	 * follow recommended programming flows to avoid timeouts when
 	 * gsync is enabled
 	 */
-	if (bus->multi_link)
-		sdw_intel_sync_arm(sdw);
+	if (bus->multi_link) {
+		mutex_lock(sdw->link_res->shim_lock);
+		sdw_intel_sync_arm_unlocked(sdw);
+	}
 
 	ret = sdw_cdns_init(cdns);
 	if (ret < 0) {
+		if (bus->multi_link)
+			mutex_unlock(sdw->link_res->shim_lock);
 		dev_err(dev, "%s: unable to initialize Cadence IP: %d\n", __func__, ret);
 		return ret;
 	}
@@ -38,7 +42,8 @@ int intel_start_bus(struct sdw_intel *sdw)
 	sdw_cdns_config_update(cdns);
 
 	if (bus->multi_link) {
-		ret = sdw_intel_sync_go(sdw);
+		ret = sdw_intel_sync_go_unlocked(sdw);
+		mutex_unlock(sdw->link_res->shim_lock);
 		if (ret < 0) {
 			dev_err(dev, "%s: sync go failed: %d\n", __func__, ret);
 			return ret;
@@ -104,14 +109,18 @@ int intel_start_bus_after_reset(struct sdw_intel *sdw)
 		 * follow recommended programming flows to avoid
 		 * timeouts when gsync is enabled
 		 */
-		if (bus->multi_link)
-			sdw_intel_sync_arm(sdw);
+		if (bus->multi_link) {
+			mutex_lock(sdw->link_res->shim_lock);
+			sdw_intel_sync_arm_unlocked(sdw);
+		}
 
 		/*
 		 * Re-initialize the IP since it was powered-off
 		 */
 		ret = sdw_cdns_init(&sdw->cdns);
 		if (ret < 0) {
+			if (bus->multi_link)
+				mutex_unlock(sdw->link_res->shim_lock);
 			dev_err(dev, "%s: unable to initialize Cadence IP: %d\n", __func__, ret);
 			return ret;
 		}
@@ -126,8 +135,11 @@ int intel_start_bus_after_reset(struct sdw_intel *sdw)
 	ret = sdw_cdns_clock_restart(cdns, !clock_stop0);
 	if (ret < 0) {
 		dev_err(dev, "unable to restart clock during resume\n");
-		if (!clock_stop0)
+		if (!clock_stop0) {
 			sdw_cdns_enable_interrupt(cdns, false);
+			if (bus->multi_link)
+				mutex_unlock(sdw->link_res->shim_lock);
+		}
 		return ret;
 	}
 
@@ -135,7 +147,8 @@ int intel_start_bus_after_reset(struct sdw_intel *sdw)
 		sdw_cdns_config_update(cdns);
 
 		if (bus->multi_link) {
-			ret = sdw_intel_sync_go(sdw);
+			ret = sdw_intel_sync_go_unlocked(sdw);
+			mutex_unlock(sdw->link_res->shim_lock);
 			if (ret < 0) {
 				dev_err(sdw->cdns.dev, "sync go failed during resume\n");
 				return ret;
