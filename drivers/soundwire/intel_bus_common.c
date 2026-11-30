@@ -110,8 +110,11 @@ int intel_start_bus_after_reset(struct sdw_intel *sdw)
 		/*
 		 * Re-initialize the IP since it was powered-off
 		 */
-		sdw_cdns_init(&sdw->cdns);
-
+		ret = sdw_cdns_init(&sdw->cdns);
+		if (ret < 0) {
+			dev_err(dev, "%s: unable to initialize Cadence IP: %d\n", __func__, ret);
+			return ret;
+		}
 	} else {
 		ret = sdw_cdns_enable_interrupt(cdns, true);
 		if (ret < 0) {
