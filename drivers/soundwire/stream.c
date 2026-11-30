@@ -1690,6 +1690,27 @@ state_err:
 }
 EXPORT_SYMBOL(sdw_enable_stream);
 
+/**
+ * sdw_bus_has_enabled_stream() - Check if the bus carries an enabled stream
+ *
+ * @bus: SDW bus instance
+ *
+ * Return: true if at least one stream on the bus is in ENABLED state
+ */
+bool sdw_bus_has_enabled_stream(struct sdw_bus *bus)
+{
+	struct sdw_master_runtime *m_rt;
+
+	guard(mutex)(&bus->bus_lock);
+	list_for_each_entry(m_rt, &bus->m_rt_list, bus_node) {
+		if (m_rt->stream->state == SDW_STREAM_ENABLED)
+			return true;
+	}
+
+	return false;
+}
+EXPORT_SYMBOL(sdw_bus_has_enabled_stream);
+
 static int _sdw_disable_stream(struct sdw_stream_runtime *stream)
 {
 	struct sdw_master_runtime *m_rt;

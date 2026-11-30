@@ -226,6 +226,11 @@ struct sdw_intel_ops {
 	int (*free_stream)(struct device *dev,
 			   struct sdw_intel_stream_free_data *free_data);
 	int (*trigger)(struct snd_pcm_substream *substream, int cmd, struct snd_soc_dai *dai);
+	/*
+	 * Optional: return true if the parent stays powered during the system
+	 * suspend, so the bus can be kept active for an enabled stream
+	 */
+	bool (*keep_bus_active)(struct device *dev);
 };
 
 /**
