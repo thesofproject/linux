@@ -786,6 +786,18 @@ int sof_pcm_dai_link_fixup(struct snd_soc_pcm_runtime *rtd, struct snd_pcm_hw_pa
 }
 EXPORT_SYMBOL(sof_pcm_dai_link_fixup);
 
+static int sof_pcm_card_dev_disconnect(struct snd_device *device)
+{
+	struct snd_sof_dev *sdev = device->device_data;
+
+	sof_client_card_disconnect_dispatcher(sdev);
+	return 0;
+}
+
+static const struct snd_device_ops sof_pcm_card_dev_ops = {
+	.dev_disconnect = sof_pcm_card_dev_disconnect,
+};
+
 static int sof_pcm_probe(struct snd_soc_component *component)
 {
 	struct snd_sof_dev *sdev = snd_soc_component_get_drvdata(component);
@@ -814,9 +826,20 @@ static int sof_pcm_probe(struct snd_soc_component *component)
 	}
 
 	ret = snd_sof_load_topology(component, tplg_filename);
-	if (ret < 0)
+	if (ret < 0) {
 		dev_err(component->dev, "error: failed to load DSP topology %d\n",
 			ret);
+		goto pm_error;
+	}
+
+	if (component->card && component->card->snd_card) {
+		ret = snd_device_new(component->card->snd_card, SNDRV_DEV_LOWLEVEL,
+				     sdev, &sof_pcm_card_dev_ops);
+		if (ret < 0)
+			dev_warn(component->dev,
+				 "failed to register card disconnect hook: %d\n", ret);
+		ret = 0;
+	}
 
 pm_error:
 	pm_runtime_put_autosuspend(component->dev);
@@ -826,8 +849,11 @@ pm_error:
 
 static void sof_pcm_remove(struct snd_soc_component *component)
 {
+	struct snd_sof_dev *sdev = snd_soc_component_get_drvdata(component);
+
 	/* remove topology */
 	snd_soc_tplg_component_remove(component);
+	sdev->component = NULL;
 }
 
 static int sof_pcm_ack(struct snd_soc_component *component,

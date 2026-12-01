@@ -45,6 +45,12 @@ struct sof_state_event_entry {
 	struct list_head list;
 };
 
+struct sof_card_disconnect_entry {
+	struct sof_client_dev *cdev;
+	sof_client_card_disconnect_callback callback;
+	struct list_head list;
+};
+
 /**
  * struct sof_client_dev_entry - client device entry for internal management use
  * @sdev:	pointer to SOF core device struct
@@ -491,6 +497,22 @@ struct device *sof_client_get_dma_dev(struct sof_client_dev *cdev)
 }
 EXPORT_SYMBOL_NS_GPL(sof_client_get_dma_dev, "SND_SOC_SOF_CLIENT");
 
+struct snd_soc_component *sof_client_get_component(struct sof_client_dev *cdev)
+{
+	struct snd_sof_dev *sdev = sof_client_dev_to_sof_dev(cdev);
+
+	return sdev->component;
+}
+EXPORT_SYMBOL_NS_GPL(sof_client_get_component, "SND_SOC_SOF_CLIENT");
+
+bool sof_client_is_s0ix_suspend(struct sof_client_dev *cdev)
+{
+	struct snd_sof_dev *sdev = sof_client_dev_to_sof_dev(cdev);
+
+	return sdev->system_suspend_target == SOF_SUSPEND_S0IX;
+}
+EXPORT_SYMBOL_NS_GPL(sof_client_is_s0ix_suspend, "SND_SOC_SOF_CLIENT");
+
 const struct sof_ipc_fw_version *sof_client_get_fw_version(struct sof_client_dev *cdev)
 {
 	struct snd_sof_dev *sdev = sof_client_dev_to_sof_dev(cdev);
@@ -582,7 +604,7 @@ int sof_client_register_ipc_rx_handler(struct sof_client_dev *cdev,
 		if (!(ipc_msg_type & SOF_GLB_TYPE_MASK))
 			return -EINVAL;
 	} else if (sdev->pdata->ipc_type == SOF_IPC_TYPE_4) {
-		if (!(ipc_msg_type & SOF_IPC4_NOTIFICATION_TYPE_MASK))
+		if (ipc_msg_type >= SOF_IPC4_NOTIFY_TYPE_LAST)
 			return -EINVAL;
 	} else {
 		dev_warn(sdev->dev, "%s: Not supported IPC version: %d\n",
@@ -675,6 +697,56 @@ void sof_client_unregister_fw_state_handler(struct sof_client_dev *cdev)
 	}
 }
 EXPORT_SYMBOL_NS_GPL(sof_client_unregister_fw_state_handler, "SND_SOC_SOF_CLIENT");
+
+void sof_client_card_disconnect_dispatcher(struct snd_sof_dev *sdev)
+{
+	struct sof_card_disconnect_entry *entry;
+
+	guard(mutex)(&sdev->card_disconnect_mutex);
+
+	list_for_each_entry(entry, &sdev->card_disconnect_handler_list, list)
+		entry->callback(entry->cdev);
+}
+
+int sof_client_register_card_disconnect_handler(struct sof_client_dev *cdev,
+						sof_client_card_disconnect_callback callback)
+{
+	struct snd_sof_dev *sdev = sof_client_dev_to_sof_dev(cdev);
+	struct sof_card_disconnect_entry *entry;
+
+	if (!callback)
+		return -EINVAL;
+
+	entry = kmalloc_obj(*entry);
+	if (!entry)
+		return -ENOMEM;
+
+	entry->cdev = cdev;
+	entry->callback = callback;
+
+	guard(mutex)(&sdev->card_disconnect_mutex);
+	list_add(&entry->list, &sdev->card_disconnect_handler_list);
+
+	return 0;
+}
+EXPORT_SYMBOL_NS_GPL(sof_client_register_card_disconnect_handler, "SND_SOC_SOF_CLIENT");
+
+void sof_client_unregister_card_disconnect_handler(struct sof_client_dev *cdev)
+{
+	struct snd_sof_dev *sdev = sof_client_dev_to_sof_dev(cdev);
+	struct sof_card_disconnect_entry *entry;
+
+	guard(mutex)(&sdev->card_disconnect_mutex);
+
+	list_for_each_entry(entry, &sdev->card_disconnect_handler_list, list) {
+		if (entry->cdev == cdev) {
+			list_del(&entry->list);
+			kfree(entry);
+			break;
+		}
+	}
+}
+EXPORT_SYMBOL_NS_GPL(sof_client_unregister_card_disconnect_handler, "SND_SOC_SOF_CLIENT");
 
 enum sof_fw_state sof_client_get_fw_state(struct sof_client_dev *cdev)
 {
