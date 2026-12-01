@@ -718,10 +718,26 @@ static void hda_uaol_set_constraint(struct snd_sof_dev *sdev,
 		/* what each of the three can be depends on all of them */
 		snd_pcm_hw_rule_add(runtime, 0, uaol_params[i], uaol_rule_device, ctx,
 				    SNDRV_PCM_HW_PARAM_RATE, SNDRV_PCM_HW_PARAM_CHANNELS,
-				    SNDRV_PCM_HW_PARAM_FORMAT, -1);
+				    SNDRV_PCM_HW_PARAM_FORMAT, SNDRV_PCM_HW_PARAM_SUBFORMAT,
+				    -1);
 		snd_pcm_hw_rule_add(runtime, 0, uaol_params[i], uaol_rule_shared, ctx,
 				    uaol_params[i], -1);
 	}
+
+	/*
+	 * How many bits of an S32_LE sample the device uses is up to the
+	 * device as well: allow every subformat here and let the rule narrow
+	 * them, and set the msbits, to what the device runs S32_LE at. The
+	 * backend stays on the full 32 bits, the device ignores what it does
+	 * not use. A frontend sharing the backend follows the first one through
+	 * the other three parameters, which leave it the same alternate setting.
+	 */
+	runtime->hw.subformats = SNDRV_PCM_SUBFMTBIT_MSBITS_20 |
+				 SNDRV_PCM_SUBFMTBIT_MSBITS_24 |
+				 SNDRV_PCM_SUBFMTBIT_MSBITS_MAX;
+	snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_SUBFORMAT, uaol_rule_device, ctx,
+			    SNDRV_PCM_HW_PARAM_RATE, SNDRV_PCM_HW_PARAM_CHANNELS,
+			    SNDRV_PCM_HW_PARAM_FORMAT, SNDRV_PCM_HW_PARAM_SUBFORMAT, -1);
 }
 
 static u32 uaol_ep_info(const struct usb_offload_stream_hw *hw,
