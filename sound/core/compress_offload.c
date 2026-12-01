@@ -116,9 +116,14 @@ static int snd_compr_open(struct inode *inode, struct file *f)
 	}
 
 	if (dirn != compr->direction) {
-		pr_err("this device doesn't support this direction\n");
-		ret = -EINVAL;
-		goto __error;
+		if ((f->f_flags & O_ACCMODE) == O_RDWR &&
+		    compr->direction == SND_COMPRESS_PLAYBACK) {
+			dirn = SND_COMPRESS_PLAYBACK;
+		} else {
+			pr_err("this device doesn't support this direction\n");
+			ret = -EINVAL;
+			goto __error;
+		}
 	}
 
 	data = kzalloc_obj(*data);
