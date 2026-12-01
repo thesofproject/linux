@@ -15,6 +15,9 @@ void snd_usb_preallocate_buffer(struct snd_usb_substream *subs);
 int snd_usb_audioformat_set_sync_ep(struct snd_usb_audio *chip,
 				    struct audioformat *fmt);
 
+u32 snd_usb_audioformat_subformats(const struct audioformat *fp, u64 formats);
+unsigned int snd_usb_audioformat_msbits(const struct audioformat *fp);
+
 const struct audioformat *
 snd_usb_find_format(struct list_head *fmt_list_head, snd_pcm_format_t format,
 		    unsigned int rate, unsigned int channels, bool strict_match,

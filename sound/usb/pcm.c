@@ -112,8 +112,7 @@ static u32 audioformat_s32_subformat(const struct audioformat *fp)
  * Return: the SNDRV_PCM_SUBFMTBIT_* @fp can be run at in @formats, none if
  * @formats is empty.
  */
-static u32 snd_usb_audioformat_subformats(const struct audioformat *fp,
-					  u64 formats)
+u32 snd_usb_audioformat_subformats(const struct audioformat *fp, u64 formats)
 {
 	snd_pcm_format_t f;
 	u32 subformats;
@@ -134,6 +133,7 @@ static u32 snd_usb_audioformat_subformats(const struct audioformat *fp,
 
 	return subformats;
 }
+EXPORT_SYMBOL_GPL(snd_usb_audioformat_subformats);
 
 /**
  * snd_usb_audioformat_msbits - significant bits of the S32_LE samples
@@ -142,7 +142,7 @@ static u32 snd_usb_audioformat_subformats(const struct audioformat *fp,
  * Return: the number of most significant bits of an S32_LE sample @fp uses,
  * 0 if it uses all of them or has no S32_LE.
  */
-static unsigned int snd_usb_audioformat_msbits(const struct audioformat *fp)
+unsigned int snd_usb_audioformat_msbits(const struct audioformat *fp)
 {
 	if (!(fp->formats & SNDRV_PCM_FMTBIT_S32_LE))
 		return 0;
@@ -152,6 +152,7 @@ static unsigned int snd_usb_audioformat_msbits(const struct audioformat *fp)
 
 	return fp->fmt_bits;
 }
+EXPORT_SYMBOL_GPL(snd_usb_audioformat_msbits);
 
 /*
  * The standard subformat leaves the choice to the driver, anything else has to
