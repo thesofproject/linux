@@ -192,6 +192,29 @@ static inline int sof_register_fw_gdb(struct snd_sof_dev *sdev)
 static inline void sof_unregister_fw_gdb(struct snd_sof_dev *sdev) {}
 #endif /* CONFIG_SND_SOC_SOF_DEBUG_FW_GDB */
 
+#if IS_ENABLED(CONFIG_SND_SOC_SOF_ULTRASOUND)
+static int sof_register_ultrasound(struct snd_sof_dev *sdev)
+{
+	if (sdev->pdata->ipc_type != SOF_IPC_TYPE_4)
+		return 0;
+
+	return sof_client_dev_register(sdev, "ultrasound", 0, NULL, 0);
+}
+
+static void sof_unregister_ultrasound(struct snd_sof_dev *sdev)
+{
+	if (sdev->pdata->ipc_type == SOF_IPC_TYPE_4)
+		sof_client_dev_unregister(sdev, "ultrasound", 0);
+}
+#else
+static inline int sof_register_ultrasound(struct snd_sof_dev *sdev)
+{
+	return 0;
+}
+
+static inline void sof_unregister_ultrasound(struct snd_sof_dev *sdev) {}
+#endif /* CONFIG_SND_SOC_SOF_ULTRASOUND */
+
 int sof_register_clients(struct snd_sof_dev *sdev)
 {
 	int ret;
@@ -224,6 +247,12 @@ int sof_register_clients(struct snd_sof_dev *sdev)
 		goto err_fw_gdb;
 	}
 
+	ret = sof_register_ultrasound(sdev);
+	if (ret) {
+		dev_err(sdev->dev, "Ultrasound client registration failed\n");
+		goto err_ultrasound;
+	}
+
 	/* Platform dependent client device registration */
 
 	if (sof_ops(sdev) && sof_ops(sdev)->register_ipc_clients)
@@ -232,10 +261,13 @@ int sof_register_clients(struct snd_sof_dev *sdev)
 	if (!ret)
 		return 0;
 
-	sof_unregister_ipc_kernel_injector(sdev);
+	sof_unregister_ultrasound(sdev);
+
+err_ultrasound:
+	sof_unregister_fw_gdb(sdev);
 
 err_fw_gdb:
-	sof_unregister_fw_gdb(sdev);
+	sof_unregister_ipc_kernel_injector(sdev);
 
 err_kernel_injector:
 	sof_unregister_ipc_msg_injector(sdev);
@@ -251,6 +283,7 @@ void sof_unregister_clients(struct snd_sof_dev *sdev)
 	if (sof_ops(sdev) && sof_ops(sdev)->unregister_ipc_clients)
 		sof_ops(sdev)->unregister_ipc_clients(sdev);
 
+	sof_unregister_ultrasound(sdev);
 	sof_unregister_ipc_kernel_injector(sdev);
 	sof_unregister_ipc_msg_injector(sdev);
 	sof_unregister_ipc_flood_test(sdev);
