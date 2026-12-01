@@ -523,8 +523,30 @@ static bool usb_offload_s24_container(const struct usb_offload_ctx *ctx,
 }
 
 /*
+ * Make @params name the alternate setting found for them, @fp, for
+ * snd_usb_hw_params(): its lookup has no fallback to the format, the rate
+ * and the channels when the subformat does not match, as the one of the
+ * offload has. The bit resolution of @fp is what tells it apart from other
+ * alternate settings running S32_LE.
+ */
+static void usb_offload_params_set_fmt(struct snd_pcm_hw_params *params,
+				       const struct audioformat *fp)
+{
+	struct snd_mask *sfmt = hw_param_mask(params, SNDRV_PCM_HW_PARAM_SUBFORMAT);
+
+	snd_mask_none(sfmt);
+	snd_mask_set(sfmt, (__force unsigned int)SNDRV_PCM_SUBFORMAT_STD);
+
+	if (params_format(params) == SNDRV_PCM_FORMAT_S32_LE)
+		params->msbits = snd_usb_audioformat_msbits(fp) ?: 32;
+	else
+		params->msbits = 0;
+}
+
+/*
  * The substream of @dev which can run @params and the host lets the DSP
- * have. @kept is set when one could, but the host keeps it. Caller holds
+ * have, @params then naming the alternate setting it runs them at. @kept is
+ * set when one could, but the host keeps it. Caller holds
  * usb_offload_ua_lock.
  *
  * snd_usb_find_suppported_substream() would do this, but it takes the
@@ -556,6 +578,7 @@ usb_offload_find_subs(const struct usb_offload_ctx *ctx, struct usb_offload_dev 
 		}
 
 		*pcm_device = as->pcm->device;
+		usb_offload_params_set_fmt(params, format);
 
 		return &as->substream[direction];
 	}
@@ -912,12 +935,43 @@ static bool usb_offload_fmt_in_range(const struct audioformat *fp,
 	return false;
 }
 
+static u64 usb_offload_param_formats(struct snd_pcm_hw_params *params)
+{
+	struct snd_mask *fmt = hw_param_mask(params, SNDRV_PCM_HW_PARAM_FORMAT);
+
+	return fmt->bits[0] | (u64)fmt->bits[1] << 32;
+}
+
+/*
+ * The formats of @fp, S24_LE standing in for S24_3LE included, which can be
+ * run at one of the subformats @params still allows.
+ */
+static u64 usb_offload_fmt_formats(struct usb_offload_ctx *ctx,
+				   const struct audioformat *fp,
+				   struct snd_pcm_hw_params *params)
+{
+	struct snd_mask *sfmt = hw_param_mask(params, SNDRV_PCM_HW_PARAM_SUBFORMAT);
+	u64 formats = usb_offload_add_s24_le(ctx, fp->formats);
+	snd_pcm_format_t f;
+	u64 allowed = 0;
+
+	pcm_for_each_format(f) {
+		u64 fbit = pcm_format_to_bits(f);
+
+		if ((formats & fbit) &&
+		    (sfmt->bits[0] & snd_usb_audioformat_subformats(fp, fbit)))
+			allowed |= fbit;
+	}
+
+	return allowed;
+}
+
 static bool usb_offload_fmt_usable(struct usb_offload_ctx *ctx,
 				   const struct audioformat *fp,
 				   struct snd_pcm_hw_params *params)
 {
 	struct snd_mask fmts;
-	u64 formats = usb_offload_add_s24_le(ctx, fp->formats);
+	u64 formats = usb_offload_fmt_formats(ctx, fp, params);
 
 	snd_mask_none(&fmts);
 	fmts.bits[0] = lower_32_bits(formats);
@@ -963,8 +1017,10 @@ int usb_offload_refine_hw_params(struct usb_offload_ctx *ctx,
 	struct usb_offload_dev *dev;
 	const struct audioformat *fp;
 	struct snd_usb_stream *as;
+	unsigned int msbits = 0;
 	struct snd_interval t;
 	struct snd_mask m;
+	u32 subformats = 0;
 	u64 formats = 0;
 
 	if (!ctx || !udev || !params)
@@ -975,7 +1031,8 @@ int usb_offload_refine_hw_params(struct usb_offload_ctx *ctx,
 
 	if (var != SNDRV_PCM_HW_PARAM_RATE &&
 	    var != SNDRV_PCM_HW_PARAM_CHANNELS &&
-	    var != SNDRV_PCM_HW_PARAM_FORMAT)
+	    var != SNDRV_PCM_HW_PARAM_FORMAT &&
+	    var != SNDRV_PCM_HW_PARAM_SUBFORMAT)
 		return -EINVAL;
 
 	guard(mutex)(&usb_offload_ua_lock);
@@ -1010,7 +1067,7 @@ int usb_offload_refine_hw_params(struct usb_offload_ctx *ctx,
 			 */
 			if (var == SNDRV_PCM_HW_PARAM_FORMAT) {
 				if (usb_offload_fmt_in_range(fp, params))
-					formats |= fp->formats;
+					formats |= usb_offload_fmt_formats(ctx, fp, params);
 				continue;
 			}
 
@@ -1025,13 +1082,40 @@ int usb_offload_refine_hw_params(struct usb_offload_ctx *ctx,
 				rmin = min(rmin, fp->channels);
 				rmax = max(rmax, fp->channels);
 				break;
+			case SNDRV_PCM_HW_PARAM_SUBFORMAT: {
+				u64 fmts = usb_offload_fmt_formats(ctx, fp, params) &
+					   usb_offload_param_formats(params);
+
+				subformats |= snd_usb_audioformat_subformats(fp, fmts);
+				if (fmts & SNDRV_PCM_FMTBIT_S32_LE)
+					msbits = max(msbits,
+						     snd_usb_audioformat_msbits(fp) ?: 32);
+				break;
+			}
 			}
 		}
 	}
 
-	if (var == SNDRV_PCM_HW_PARAM_FORMAT) {
-		formats = usb_offload_add_s24_le(ctx, formats);
+	if (var == SNDRV_PCM_HW_PARAM_SUBFORMAT) {
+		struct snd_mask *fmt = hw_param_mask(params, SNDRV_PCM_HW_PARAM_FORMAT);
 
+		/*
+		 * Tell how many bits of the sample count once the stream is
+		 * down to S32_LE: the highest resolution of the alternate
+		 * settings still allowed, which is the one the acquire then
+		 * goes for.
+		 */
+		if (msbits && msbits < 32 && snd_mask_single(fmt) &&
+		    snd_mask_min(fmt) == (__force unsigned int)SNDRV_PCM_FORMAT_S32_LE)
+			params->msbits = msbits;
+
+		snd_mask_none(&m);
+		m.bits[0] = subformats;
+
+		return snd_mask_refine(hw_param_mask(params, var), &m);
+	}
+
+	if (var == SNDRV_PCM_HW_PARAM_FORMAT) {
 		snd_mask_none(&m);
 		m.bits[0] = lower_32_bits(formats);
 		m.bits[1] = upper_32_bits(formats);
