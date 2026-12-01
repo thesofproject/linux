@@ -475,22 +475,23 @@ static int sof_ipc4_compr_set_params(struct snd_soc_component *component,
 	}
 
 	process = sof_ipc4_compr_get_module(spcm, dir);
-	if (!process) {
+	if (process) {
+		compr_data = kzalloc(sizeof(*compr_data), GFP_KERNEL);
+		if (!compr_data) {
+			ret = -ENOMEM;
+			goto free_list;
+		}
+
+		memcpy(&compr_data->codec, &compr_params->codec, sizeof(compr_data->codec));
+		compr_data->dir = dir;
+
+		process->init_ext_module_data = compr_data;
+		process->init_ext_module_size = sizeof(*compr_data);
+	} else if (params->codec.id != SND_AUDIOCODEC_PCM &&
+		   params->codec.id != SND_AUDIOCODEC_BESPOKE) {
 		ret = -EINVAL;
 		goto free_list;
 	}
-
-	compr_data = kzalloc(sizeof(*compr_data), GFP_KERNEL);
-	if (!compr_data) {
-		ret = -ENOMEM;
-		goto free_list;
-	}
-
-	memcpy(&compr_data->codec, &compr_params->codec, sizeof(compr_data->codec));
-	compr_data->dir = dir;
-
-	process->init_ext_module_data = compr_data;
-	process->init_ext_module_size = sizeof(*compr_data);
 
 	/*
 	 * Make sure that the DSP is booted up, which might not be the
@@ -499,7 +500,6 @@ static int sof_ipc4_compr_set_params(struct snd_soc_component *component,
 	ret = snd_sof_boot_dsp_firmware(sdev);
 	if (ret)
 		goto clear_init_ext;
-
 	/* set the host DMA ID */
 	if (tplg_ops && tplg_ops->host_config)
 		tplg_ops->host_config(sdev, host_swidget, platform_params);
@@ -523,14 +523,18 @@ static int sof_ipc4_compr_set_params(struct snd_soc_component *component,
 		sof_ipc4_build_time_info(sdev, &spcm->stream[dir]);
 	}
 
-	process->init_ext_module_data = NULL;
-	process->init_ext_module_size = 0;
+	if (process) {
+		process->init_ext_module_data = NULL;
+		process->init_ext_module_size = 0;
+	}
 
 	return 0;
 
 clear_init_ext:
-	process->init_ext_module_data = NULL;
-	process->init_ext_module_size = 0;
+	if (process) {
+		process->init_ext_module_data = NULL;
+		process->init_ext_module_size = 0;
+	}
 
 free_list:
 	sof_widget_list_unprepare(sdev, spcm, dir);
