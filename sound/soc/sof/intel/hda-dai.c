@@ -287,21 +287,21 @@ static bool hda_dai_has_wov_fe(struct snd_sof_dev *sdev, struct snd_pcm_substrea
 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
 	struct snd_soc_dpcm *dpcm;
 	struct snd_sof_pcm *spcm;
-
-	if (substream->stream != SNDRV_PCM_STREAM_CAPTURE)
-		return false;
+	int dir = substream->stream;
 
 	/*
-	 * Only retain the BE for a connected WoV capture FE that is running
-	 * or has already ignored its suspend trigger. An idle WoV FE may
-	 * still be connected to the BE.
+	 * Retain the BE for a connected WoV capture FE or hostless D0i3-compatible
+	 * FE (e.g., ultrasonic sensing TX/RX) that is running or has already
+	 * ignored its suspend trigger.
 	 */
-	for_each_dpcm_fe(rtd, SNDRV_PCM_STREAM_CAPTURE, dpcm) {
+	for_each_dpcm_fe(rtd, dir, dpcm) {
 		spcm = snd_sof_find_spcm_dai(sdev->component, dpcm->fe);
-		if (spcm && spcm->stream[SNDRV_PCM_STREAM_CAPTURE].d0i3_compatible &&
-		    spcm->stream[SNDRV_PCM_STREAM_CAPTURE].dsp_max_burst_size_in_ms <= 1 &&
-		    (dpcm->fe->dpcm[SNDRV_PCM_STREAM_CAPTURE].state == SND_SOC_DPCM_STATE_START ||
-		     spcm->stream[SNDRV_PCM_STREAM_CAPTURE].suspend_ignored))
+		if (spcm &&
+		    (dir == SNDRV_PCM_STREAM_CAPTURE || spcm->stream[dir].hostless) &&
+		    spcm->stream[dir].d0i3_compatible &&
+		    spcm->stream[dir].dsp_max_burst_size_in_ms <= 1 &&
+		    (dpcm->fe->dpcm[dir].state == SND_SOC_DPCM_STATE_START ||
+		     spcm->stream[dir].suspend_ignored))
 			return true;
 	}
 
