@@ -7,6 +7,7 @@
 
 #include <linux/bitfield.h>
 #include <linux/firmware.h>
+#include <linux/string_choices.h>
 #include <sound/sof/ext_manifest4.h>
 #include <sound/sof/ipc4/header.h>
 #include <trace/events/sof.h>
@@ -581,6 +582,26 @@ int sof_ipc4_query_fw_configuration(struct snd_sof_dev *sdev)
 		}
 
 		offset += sizeof(*tuple) + tuple->size;
+	}
+
+	/*
+	 * Tell the firmware whether the host allows access to the UAOL
+	 * registers, the firmware only reports the UAOL capabilities if it
+	 * does.
+	 */
+	if (ipc4_data->uaol_supported) {
+		msg.extension = SOF_IPC4_MOD_EXT_MSG_PARAM_ID(SOF_IPC4_FW_PARAM_FW_CONFIG);
+
+		tuple = msg.data_ptr;
+		tuple->type = SOF_IPC4_FW_CFG_UAOL_SUPPORT;
+		tuple->size = sizeof(u32);
+		tuple->value[0] = ipc4_data->uaol_host_enabled;
+		msg.data_size = sizeof(*tuple) + tuple->size;
+
+		/* not fatal, UAOL capabilities are not going to be reported */
+		if (iops->set_get_data(sdev, &msg, msg.data_size, true))
+			dev_warn(sdev->dev, "Failed to set the UAOL support to %s in firmware\n",
+				 str_enabled_disabled(ipc4_data->uaol_host_enabled));
 	}
 
 	/* Get the hardware configuration */
