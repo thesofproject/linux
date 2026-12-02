@@ -30,13 +30,24 @@ static void hdac_bus_set_dsp_offload(struct hdac_bus *bus, bool enable)
 
 static int lnl_hda_dsp_probe(struct snd_sof_dev *sdev)
 {
+	struct sof_ipc4_fw_data *ipc4_data = sdev->private;
+	struct hdac_bus *bus = sof_to_bus(sdev);
 	int ret;
 
 	ret = hda_dsp_probe(sdev);
 	if (ret < 0)
 		return ret;
 
-	hdac_bus_set_dsp_offload(sof_to_bus(sdev), true);
+	hdac_bus_set_dsp_offload(bus, true);
+
+	/*
+	 * The firmware may only access the UAOL registers if the DSP offload
+	 * is enabled for the UAOL link, and there is no point in it doing so
+	 * without the USB audio offload support.
+	 */
+	ipc4_data->uaol_host_enabled =
+		IS_ENABLED(CONFIG_SND_SOC_SOF_INTEL_USB_OFFLOAD) &&
+		hdac_bus_eml_get_count(bus, true, AZX_REG_ML_LEPTR_ID_INTEL_UAOL) > 0;
 
 	return 0;
 }
