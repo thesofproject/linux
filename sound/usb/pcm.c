@@ -85,10 +85,105 @@ static snd_pcm_uframes_t snd_usb_pcm_pointer(struct snd_pcm_substream *substream
 }
 
 /*
+ * The subformat of the S32_LE samples of @fp, which tells how many of the 32
+ * bits the device uses, as given by the bit resolution of its descriptor. Only
+ * the resolutions the core has a subformat for are told apart, any other one
+ * (or none given, as with formats from quirks) counts as all 32 bits.
+ */
+static u32 audioformat_s32_subformat(const struct audioformat *fp)
+{
+	switch (fp->fmt_bits) {
+	case 20:
+		return SNDRV_PCM_SUBFMTBIT_MSBITS_20;
+	case 24:
+		return SNDRV_PCM_SUBFMTBIT_MSBITS_24;
+	default:
+		return SNDRV_PCM_SUBFMTBIT_MSBITS_MAX;
+	}
+}
+
+/**
+ * snd_usb_audioformat_subformats - subformats an audio format can be run at
+ * @fp: the audio format
+ * @formats: the SNDRV_PCM_FMTBIT_* of @fp to take into account
+ *
+ * Only S32_LE has subformats other than the standard one, as the core sees it.
+ *
+ * Return: the SNDRV_PCM_SUBFMTBIT_* @fp can be run at in @formats, none if
+ * @formats is empty.
+ */
+u32 snd_usb_audioformat_subformats(const struct audioformat *fp, u64 formats)
+{
+	snd_pcm_format_t f;
+	u32 subformats;
+
+	if (!formats)
+		return 0;
+
+	subformats = SNDRV_PCM_SUBFMTBIT_STD;
+	pcm_for_each_format(f) {
+		if (!(formats & pcm_format_to_bits(f)))
+			continue;
+
+		if (f == SNDRV_PCM_FORMAT_S32_LE)
+			subformats |= audioformat_s32_subformat(fp);
+		else if (snd_pcm_format_linear(f))
+			subformats |= SNDRV_PCM_SUBFMTBIT_MSBITS_MAX;
+	}
+
+	return subformats;
+}
+EXPORT_SYMBOL_GPL(snd_usb_audioformat_subformats);
+
+/**
+ * snd_usb_audioformat_msbits - significant bits of the S32_LE samples
+ * @fp: the audio format
+ *
+ * Return: the number of most significant bits of an S32_LE sample @fp uses,
+ * 0 if it uses all of them or has no S32_LE.
+ */
+unsigned int snd_usb_audioformat_msbits(const struct audioformat *fp)
+{
+	if (!(fp->formats & SNDRV_PCM_FMTBIT_S32_LE))
+		return 0;
+
+	if (audioformat_s32_subformat(fp) == SNDRV_PCM_SUBFMTBIT_MSBITS_MAX)
+		return 0;
+
+	return fp->fmt_bits;
+}
+EXPORT_SYMBOL_GPL(snd_usb_audioformat_msbits);
+
+/*
+ * The standard subformat leaves the choice to the driver, anything else has to
+ * be what the audio format runs S32_LE at.
+ */
+static bool audioformat_has_subformat(const struct audioformat *fp,
+				      snd_pcm_format_t format,
+				      snd_pcm_subformat_t subformat)
+{
+	if (subformat == SNDRV_PCM_SUBFORMAT_STD)
+		return true;
+
+	return snd_usb_audioformat_subformats(fp, pcm_format_to_bits(format)) &
+	       (1U << (__force int)subformat);
+}
+
+/* the number of bits of an S32_LE sample @fp uses */
+static unsigned int audioformat_s32_bits(const struct audioformat *fp)
+{
+	return snd_usb_audioformat_msbits(fp) ?: 32;
+}
+
+/*
  * find a matching audio format
+ *
+ * With @msbits set, only an audio format using that many bits of an S32_LE
+ * sample matches S32_LE.
  */
 static const struct audioformat *
 find_format(struct list_head *fmt_list_head, snd_pcm_format_t format,
+	    snd_pcm_subformat_t subformat, unsigned int msbits,
 	    unsigned int rate, unsigned int channels, bool strict_match,
 	    struct snd_usb_substream *subs)
 {
@@ -99,6 +194,11 @@ find_format(struct list_head *fmt_list_head, snd_pcm_format_t format,
 	list_for_each_entry(fp, fmt_list_head, list) {
 		if (strict_match) {
 			if (!(fp->formats & pcm_format_to_bits(format)))
+				continue;
+			if (!audioformat_has_subformat(fp, format, subformat))
+				continue;
+			if (msbits && format == SNDRV_PCM_FORMAT_S32_LE &&
+			    audioformat_s32_bits(fp) != msbits)
 				continue;
 			if (fp->channels != channels)
 				continue;
@@ -153,8 +253,8 @@ snd_usb_find_format(struct list_head *fmt_list_head, snd_pcm_format_t format,
 		    unsigned int rate, unsigned int channels, bool strict_match,
 		    struct snd_usb_substream *subs)
 {
-	return find_format(fmt_list_head, format, rate, channels, strict_match,
-			subs);
+	return find_format(fmt_list_head, format, SNDRV_PCM_SUBFORMAT_STD, 0,
+			   rate, channels, strict_match, subs);
 }
 EXPORT_SYMBOL_GPL(snd_usb_find_format);
 
@@ -162,16 +262,47 @@ static const struct audioformat *
 find_substream_format(struct snd_usb_substream *subs,
 		      const struct snd_pcm_hw_params *params)
 {
+	const struct audioformat *fp;
+
+	/*
+	 * Of the alternate settings running S32_LE at different bit
+	 * resolutions, the one used is the one the msbits told about. The
+	 * refining tells the highest resolution the parameters still allow,
+	 * so there is one, unless the parameters come from elsewhere.
+	 */
+	if (params_format(params) == SNDRV_PCM_FORMAT_S32_LE && params->msbits) {
+		fp = find_format(&subs->fmt_list, params_format(params),
+				 params_subformat(params), params->msbits,
+				 params_rate(params), params_channels(params),
+				 true, subs);
+		if (fp)
+			return fp;
+	}
+
 	return find_format(&subs->fmt_list, params_format(params),
-			   params_rate(params), params_channels(params),
-			   true, subs);
+			   params_subformat(params), 0, params_rate(params),
+			   params_channels(params), true, subs);
 }
 
+/*
+ * The parameters come from another PCM, an offloading one, whose subformat
+ * need not have been negotiated with the device: go for the subformat and the
+ * msbits as far as the device has them, and settle for format, rate and
+ * channels otherwise, as before the subformats were known.
+ */
 const struct audioformat *
 snd_usb_find_substream_format(struct snd_usb_substream *subs,
 			      const struct snd_pcm_hw_params *params)
 {
-	return find_substream_format(subs, params);
+	const struct audioformat *fp;
+
+	fp = find_substream_format(subs, params);
+	if (fp || params_subformat(params) == SNDRV_PCM_SUBFORMAT_STD)
+		return fp;
+
+	return find_format(&subs->fmt_list, params_format(params),
+			   SNDRV_PCM_SUBFORMAT_STD, 0, params_rate(params),
+			   params_channels(params), true, subs);
 }
 EXPORT_SYMBOL_GPL(snd_usb_find_substream_format);
 
@@ -485,6 +616,7 @@ int snd_usb_hw_params(struct snd_usb_substream *subs,
 	struct snd_usb_audio *chip = subs->stream->chip;
 	const struct audioformat *fmt;
 	const struct audioformat *sync_fmt;
+	struct snd_usb_endpoint *ep;
 	bool fixed_rate, sync_fixed_rate;
 	int ret;
 
@@ -496,9 +628,11 @@ int snd_usb_hw_params(struct snd_usb_substream *subs,
 	fmt = find_substream_format(subs, hw_params);
 	if (!fmt) {
 		usb_audio_dbg(chip,
-			      "cannot find format: format=%s, rate=%d, channels=%d\n",
+			      "cannot find format: format=%s, subformat=%d, msbits=%u, rate=%d, channels=%d\n",
 			      snd_pcm_format_name(params_format(hw_params)),
-			      params_rate(hw_params), params_channels(hw_params));
+			      (__force int)params_subformat(hw_params),
+			      hw_params->msbits, params_rate(hw_params),
+			      params_channels(hw_params));
 		ret = -EINVAL;
 		goto stop_pipeline;
 	}
@@ -540,21 +674,21 @@ int snd_usb_hw_params(struct snd_usb_substream *subs,
 		close_endpoints(chip, subs);
 	}
 
-	subs->data_endpoint = snd_usb_endpoint_open(chip, fmt, hw_params, false, fixed_rate);
-	if (!subs->data_endpoint) {
-		ret = -EINVAL;
+	ep = snd_usb_endpoint_open(chip, fmt, hw_params, false, fixed_rate);
+	if (IS_ERR(ep)) {
+		ret = PTR_ERR(ep);
 		goto unlock;
 	}
+	subs->data_endpoint = ep;
 
 	if (fmt->sync_ep) {
-		subs->sync_endpoint = snd_usb_endpoint_open(chip, sync_fmt,
-							    hw_params,
-							    fmt == sync_fmt,
-							    sync_fixed_rate);
-		if (!subs->sync_endpoint) {
-			ret = -EINVAL;
+		ep = snd_usb_endpoint_open(chip, sync_fmt, hw_params,
+					   fmt == sync_fmt, sync_fixed_rate);
+		if (IS_ERR(ep)) {
+			ret = PTR_ERR(ep);
 			goto unlock;
 		}
+		subs->sync_endpoint = ep;
 
 		snd_usb_endpoint_set_sync(chip, subs->data_endpoint,
 					  subs->sync_endpoint);
@@ -771,6 +905,13 @@ static int hw_check_valid_format(struct snd_usb_substream *subs,
 		hwc_debug("   > check: no supported format 0x%llx\n", fp->formats);
 		return 0;
 	}
+	/* check the subformat */
+	if (!(hw_param_mask(params, SNDRV_PCM_HW_PARAM_SUBFORMAT)->bits[0] &
+	      snd_usb_audioformat_subformats(fp, check_fmts.bits[0] |
+					     (u64)check_fmts.bits[1] << 32))) {
+		hwc_debug("   > check: no supported subformat\n");
+		return 0;
+	}
 	/* check the channels */
 	if (fp->channels < ct->min || fp->channels > ct->max) {
 		hwc_debug("   > check: no valid channels %d (%d/%d)\n", fp->channels, ct->min, ct->max);
@@ -946,6 +1087,46 @@ static int apply_hw_params_format_bits(struct snd_mask *fmt, u64 fbits)
 	return changed;
 }
 
+/* the formats of @fp which can be run at a subformat @params still allows */
+static u64 audioformat_subformat_formats(const struct audioformat *fp,
+					 struct snd_pcm_hw_params *params)
+{
+	struct snd_mask *sfmt = hw_param_mask(params, SNDRV_PCM_HW_PARAM_SUBFORMAT);
+	snd_pcm_format_t f;
+	u64 formats = 0;
+
+	pcm_for_each_format(f) {
+		u64 fbit = pcm_format_to_bits(f);
+
+		if ((fp->formats & fbit) &&
+		    (sfmt->bits[0] & snd_usb_audioformat_subformats(fp, fbit)))
+			formats |= fbit;
+	}
+
+	return formats;
+}
+
+/*
+ * whether @fp has a rate the parameters still allow, as find_format() checks
+ * it: the range alone is checked by hw_check_valid_format()
+ */
+static bool audioformat_has_rate(const struct audioformat *fp,
+				 struct snd_pcm_hw_params *params)
+{
+	struct snd_interval *it = hw_param_interval(params, SNDRV_PCM_HW_PARAM_RATE);
+	unsigned int i;
+
+	if (fp->rates & SNDRV_PCM_RATE_CONTINUOUS)
+		return true;
+
+	for (i = 0; i < fp->nr_rates; i++) {
+		if (snd_interval_test(it, fp->rate_table[i]))
+			return true;
+	}
+
+	return false;
+}
+
 static int hw_rule_format(struct snd_pcm_hw_params *params,
 			  struct snd_pcm_hw_rule *rule)
 {
@@ -982,9 +1163,49 @@ static int hw_rule_format(struct snd_pcm_hw_params *params,
 			}
 		}
 
-		fbits |= fp->formats;
+		fbits |= audioformat_subformat_formats(fp, params);
 	}
 	return apply_hw_params_format_bits(fmt, fbits);
+}
+
+/*
+ * Narrow the subformat to what the audio formats still allowed can run S32_LE
+ * at, and tell how many bits of the sample count once the stream is down to
+ * S32_LE: the highest resolution of those audio formats, which is the one
+ * find_substream_format() then goes for.
+ */
+static int hw_rule_subformat(struct snd_pcm_hw_params *params,
+			     struct snd_pcm_hw_rule *rule)
+{
+	struct snd_usb_substream *subs = rule->private;
+	struct snd_mask *fmt = hw_param_mask(params, SNDRV_PCM_HW_PARAM_FORMAT);
+	struct snd_mask *sfmt = hw_param_mask(params, SNDRV_PCM_HW_PARAM_SUBFORMAT);
+	u64 fbits = fmt->bits[0] | (u64)fmt->bits[1] << 32;
+	const struct audioformat *fp;
+	unsigned int msbits = 0;
+	struct snd_mask m;
+
+	snd_mask_none(&m);
+	list_for_each_entry(fp, &subs->fmt_list, list) {
+		/*
+		 * an alternate setting find_format() would not pick for the
+		 * rate must not count for the msbits
+		 */
+		if (!hw_check_valid_format(subs, params, fp) ||
+		    !audioformat_has_rate(fp, params))
+			continue;
+
+		m.bits[0] |= snd_usb_audioformat_subformats(fp, fp->formats & fbits);
+
+		if (fp->formats & fbits & SNDRV_PCM_FMTBIT_S32_LE)
+			msbits = max(msbits, audioformat_s32_bits(fp));
+	}
+
+	if (msbits && msbits < 32 && snd_mask_single(fmt) &&
+	    snd_mask_min(fmt) == (__force unsigned int)SNDRV_PCM_FORMAT_S32_LE)
+		params->msbits = msbits;
+
+	return snd_mask_refine(sfmt, &m);
 }
 
 static int hw_rule_period_time(struct snd_pcm_hw_params *params,
@@ -1117,6 +1338,7 @@ static int setup_hw_info(struct snd_pcm_runtime *runtime, struct snd_usb_substre
 	int err;
 
 	runtime->hw.formats = subs->formats;
+	runtime->hw.subformats = 0;
 
 	runtime->hw.rate_min = 0x7fffffff;
 	runtime->hw.rate_max = 0;
@@ -1126,6 +1348,8 @@ static int setup_hw_info(struct snd_pcm_runtime *runtime, struct snd_usb_substre
 	ptmin = UINT_MAX;
 	/* check min/max rates and channels */
 	list_for_each_entry(fp, &subs->fmt_list, list) {
+		if (fp->formats & SNDRV_PCM_FMTBIT_S32_LE)
+			runtime->hw.subformats |= audioformat_s32_subformat(fp);
 		runtime->hw.rates |= fp->rates;
 		if (runtime->hw.rate_min > fp->rate_min)
 			runtime->hw.rate_min = fp->rate_min;
@@ -1186,6 +1410,43 @@ static int setup_hw_info(struct snd_pcm_runtime *runtime, struct snd_usb_substre
 				  -1);
 	if (err < 0)
 		return err;
+	err = snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_SUBFORMAT,
+				  hw_rule_subformat, subs,
+				  SNDRV_PCM_HW_PARAM_SUBFORMAT,
+				  SNDRV_PCM_HW_PARAM_FORMAT,
+				  SNDRV_PCM_HW_PARAM_RATE,
+				  SNDRV_PCM_HW_PARAM_CHANNELS,
+				  -1);
+	if (err < 0)
+		return err;
+	/* the period time rules alternate settings out, too */
+	if (param_period_time_if_needed >= 0) {
+		err = snd_pcm_hw_rule_add(runtime, 0,
+					  SNDRV_PCM_HW_PARAM_SUBFORMAT,
+					  hw_rule_subformat, subs,
+					  param_period_time_if_needed, -1);
+		if (err < 0)
+			return err;
+	}
+	/*
+	 * the subformat narrows the alternate settings the rules above go by,
+	 * which have no room left to depend on it as well
+	 */
+	err = snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_RATE,
+				  hw_rule_rate, subs,
+				  SNDRV_PCM_HW_PARAM_SUBFORMAT, -1);
+	if (err < 0)
+		return err;
+	err = snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_CHANNELS,
+				  hw_rule_channels, subs,
+				  SNDRV_PCM_HW_PARAM_SUBFORMAT, -1);
+	if (err < 0)
+		return err;
+	err = snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_FORMAT,
+				  hw_rule_format, subs,
+				  SNDRV_PCM_HW_PARAM_SUBFORMAT, -1);
+	if (err < 0)
+		return err;
 	if (param_period_time_if_needed >= 0) {
 		err = snd_pcm_hw_rule_add(runtime, 0,
 					  SNDRV_PCM_HW_PARAM_PERIOD_TIME,
@@ -1193,6 +1454,7 @@ static int setup_hw_info(struct snd_pcm_runtime *runtime, struct snd_usb_substre
 					  SNDRV_PCM_HW_PARAM_FORMAT,
 					  SNDRV_PCM_HW_PARAM_CHANNELS,
 					  SNDRV_PCM_HW_PARAM_RATE,
+					  SNDRV_PCM_HW_PARAM_SUBFORMAT,
 					  -1);
 		if (err < 0)
 			return err;
@@ -1310,6 +1572,43 @@ static int snd_usb_pcm_close(struct snd_pcm_substream *substream)
 
 	return 0;
 }
+
+/**
+ * snd_usb_offload_claim_substream - take a substream over for offloaded use
+ * @subs: the substream to claim
+ *
+ * Claims @subs on behalf of a DSP that drives the endpoints itself. It takes
+ * the same reference snd_usb_pcm_open() takes, so the two exclude each other:
+ * a claimed substream cannot be opened from user space, and a substream that
+ * user space already opened cannot be claimed.
+ *
+ * Return: 0 on success, -EBUSY if the substream is already in use.
+ */
+int snd_usb_offload_claim_substream(struct snd_usb_substream *subs)
+{
+	struct snd_usb_audio *chip = subs->stream->chip;
+
+	guard(mutex)(&chip->mutex);
+	if (subs->opened)
+		return -EBUSY;
+	subs->opened = 1;
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(snd_usb_offload_claim_substream);
+
+/**
+ * snd_usb_offload_release_substream - give a claimed substream back
+ * @subs: the substream to release
+ */
+void snd_usb_offload_release_substream(struct snd_usb_substream *subs)
+{
+	struct snd_usb_audio *chip = subs->stream->chip;
+
+	guard(mutex)(&chip->mutex);
+	subs->opened = 0;
+}
+EXPORT_SYMBOL_GPL(snd_usb_offload_release_substream);
 
 /* Since a URB can handle only a single linear buffer, we must use double
  * buffering when the data to be transferred overflows the buffer boundary.

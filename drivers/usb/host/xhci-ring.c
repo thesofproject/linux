@@ -1925,6 +1925,8 @@ static void handle_cmd_completion(struct xhci_hcd *xhci,
 		xhci_handle_cmd_nec_get_fw(xhci, event);
 		break;
 	case TRB_GET_BW:
+	case TRB_GET_EXT_PROP:
+	case TRB_SET_EXT_PROP:
 		break;
 	default:
 		/* Skip over unknown commands on the event ring */
@@ -4493,4 +4495,52 @@ int xhci_queue_reset_ep(struct xhci_hcd *xhci, struct xhci_command *cmd,
 
 	return queue_command(xhci, cmd, 0, 0, 0,
 			trb_slot_id | trb_ep_index | type, false);
+}
+
+int xhci_queue_get_ext_property(struct xhci_hcd *xhci, struct xhci_command *cmd,
+				u32 slot_id, u32 ep_id, u32 eci, u32 subtype)
+{
+	u32 type = TRB_TYPE(TRB_GET_EXT_PROP);
+	u32 ctx_lo = 0;
+	u32 ctx_hi = 0;
+
+	if (eci != PROP_ECI_ALL) {
+		type |= SLOT_ID_FOR_TRB(slot_id) |
+			FIELD_PREP(TRB_PROP_EP_ID, ep_id) |
+			FIELD_PREP(TRB_PROP_SUBTYPE, subtype);
+
+		if (cmd->in_ctx) {
+			ctx_lo = lower_32_bits(cmd->in_ctx->dma);
+			ctx_hi = upper_32_bits(cmd->in_ctx->dma);
+		}
+	}
+
+	return queue_command(xhci, cmd, ctx_lo, ctx_hi,
+			     FIELD_PREP(TRB_PROP_ECI, eci), type, false);
+}
+
+int xhci_queue_set_ext_property(struct xhci_hcd *xhci, struct xhci_command *cmd,
+				u32 slot_id, u32 ep_id, u32 eci, u32 subtype,
+				u32 param)
+{
+	u32 type = TRB_TYPE(TRB_SET_EXT_PROP);
+	u32 cap_param;
+	u32 ctx_lo = 0;
+	u32 ctx_hi = 0;
+
+	cap_param = FIELD_PREP(TRB_PROP_ECPARAM, param) |
+		    FIELD_PREP(TRB_PROP_ECI, eci);
+
+	if (eci != PROP_ECI_ALL) {
+		type |= SLOT_ID_FOR_TRB(slot_id) |
+			FIELD_PREP(TRB_PROP_EP_ID, ep_id) |
+			FIELD_PREP(TRB_PROP_SUBTYPE, subtype);
+
+		if (cmd->in_ctx) {
+			ctx_lo = lower_32_bits(cmd->in_ctx->dma);
+			ctx_hi = upper_32_bits(cmd->in_ctx->dma);
+		}
+	}
+
+	return queue_command(xhci, cmd, ctx_lo, ctx_hi, cap_param, type, false);
 }
