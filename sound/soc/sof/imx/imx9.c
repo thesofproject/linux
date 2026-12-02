@@ -85,7 +85,8 @@ static const struct imx_chip_info imx95_chip_info = {
 		.ipc4_inbox_offset = 0x6001000 + IMX_IPC4_HDR_SIZE,
 		.ipc4_outbox_offset = 0x6000000 + IMX_IPC4_HDR_SIZE,
 		.ipc4_debug_offset = 0x6003000,
-		.ipc4_fw_regs_offset = 0x6003800,
+		/* struct sof_ipc4_fw_registers needs more than 2 KB: the 4 KB stream region */
+		.ipc4_fw_regs_offset = 0x6002000,
 	},
 	.has_dma_reserved = true,
 	.memory = imx95_memory_regions,

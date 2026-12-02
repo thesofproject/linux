@@ -127,6 +127,7 @@ struct sof_ipc4_llp_reading_slot {
  * @llp_gpdma_reading_slots: LLP Readings for single link gateways
  * @llp_sndw_reading_slots: SNDW aggregated link gateways
  * @llp_evad_reading_slot: LLP Readings for EVAD gateway
+ * @host_byte_cnt: DMA byte count per host gateway, for platforms without host DMA
  */
 struct sof_ipc4_fw_registers {
 	u32 fw_status;
@@ -139,9 +140,6 @@ struct sof_ipc4_fw_registers {
 	u32 abi_ver;
 	u8 slave_core_sts[SOF_IPC4_MAX_SUPPORTED_ADSP_CORES];
 	u32 rsvd2[2];
-
-	/* host byte counter per host gateway, carved out of rsvd2 */
-	u64 host_byte_cnt[SOF_IPC4_MAX_HOST_BYTE_CNT_SLOTS];
 
 	struct sof_ipc4_pipeline_registers
 		pipeline_regs[SOF_IPC4_MAX_PIPELINE_REG_SLOTS];
@@ -156,6 +154,9 @@ struct sof_ipc4_fw_registers {
 		llp_sndw_reading_slots[SOF_IPC4_MAX_LLP_SNDW_READING_SLOTS];
 
 	struct sof_ipc4_llp_reading_slot llp_evad_reading_slot;
+
+	/* host byte counter per host gateway; last, so the offsets above don't move */
+	u64 host_byte_cnt[SOF_IPC4_MAX_HOST_BYTE_CNT_SLOTS];
 } __packed __aligned(4);
 
 #endif
