@@ -101,7 +101,7 @@ struct sof_ipc4_llp_reading_slot {
 #define SOF_IPC4_MAX_LLP_GPDMA_READING_SLOTS	24
 
 /* Number of host byte counter slots in FW Regs, indexed by host gateway id */
-#define SOF_IPC4_MAX_HOST_BYTE_CNT_SLOTS	2
+#define SOF_IPC4_MAX_HOST_BYTE_CNT_SLOTS	4
 
 /* Number of Aggregated SNDW Reading slots in FW Regs. */
 #define SOF_IPC4_MAX_LLP_SNDW_READING_SLOTS	15
