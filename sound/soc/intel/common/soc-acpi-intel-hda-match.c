@@ -18,6 +18,13 @@ static const struct dmi_system_id hda_pdm1_dmic[] = {
 			DMI_MATCH(DMI_PRODUCT_SKU, "SK00ICPS"),
 		},
 	},
+	{
+		.matches = {
+			DMI_MATCH(DMI_SYS_VENDOR, "FUJITSU CLIENT COMPUTING LIMITED"),
+			DMI_MATCH(DMI_PRODUCT_NAME, "LIFEBOOK E5512"),
+			DMI_MATCH(DMI_BOARD_NAME, "FJNB2F4"),
+		},
+	},
 	{ }
 };
 
