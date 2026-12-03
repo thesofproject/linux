@@ -559,6 +559,39 @@ static int sof_ipc4_compr_get_params(struct snd_soc_component *component,
 	return 0;
 }
 
+/*
+ * On DRAIN, zero the free part of the playback ring (from the application
+ * write position up to the DSP read position). The host DMA free-runs around
+ * the ring, so after the last valid byte the firmware reads whatever is left in
+ * the buffer: after the first wrap this is stale data from the previous lap,
+ * which decoders try to decode. With the area zeroed the end of the stream is
+ * followed by zeros, as it is for streams that never wrapped the ring.
+ */
+static void sof_ipc4_compr_drain_clear(struct snd_compr_stream *cstream)
+{
+	struct snd_compr_runtime *crtd = cstream->runtime;
+	u64 pending, offset, n;
+	u64 free_bytes;
+
+	if (cstream->direction != SND_COMPRESS_PLAYBACK || !crtd->dma_area)
+		return;
+
+	pending = crtd->total_bytes_available - crtd->total_bytes_transferred;
+	if (pending >= crtd->buffer_size)
+		return;
+
+	free_bytes = crtd->buffer_size - pending;
+	div64_u64_rem(crtd->total_bytes_available, crtd->buffer_size, &offset);
+	n = crtd->buffer_size - offset;
+
+	if (free_bytes <= n) {
+		memset(crtd->dma_area + offset, 0, free_bytes);
+	} else {
+		memset(crtd->dma_area + offset, 0, n);
+		memset(crtd->dma_area, 0, free_bytes - n);
+	}
+}
+
 static int sof_ipc4_compr_trigger(struct snd_soc_component *component,
 				  struct snd_compr_stream *cstream, int cmd)
 {
@@ -601,6 +634,7 @@ static int sof_ipc4_compr_trigger(struct snd_soc_component *component,
 		break;
 	case SND_COMPR_TRIGGER_DRAIN:
 		spcm->pending_stop[dir] = true;
+		sof_ipc4_compr_drain_clear(cstream);
 		break;
 	case SND_COMPR_TRIGGER_PARTIAL_DRAIN:
 	case SND_COMPR_TRIGGER_NEXT_TRACK:
