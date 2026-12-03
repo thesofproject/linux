@@ -38,6 +38,7 @@
 #include <sound/sdw.h>
 #include <sound/soc.h>
 #include <sound/soc-dapm.h>
+#include <sound/soc_sdw_utils.h>
 #include <sound/tlv.h>
 
 #include "wm_adsp.h"
@@ -696,15 +697,9 @@ static int cs35l56_sdw_dai_hw_params(struct snd_pcm_substream *substream,
 	sconfig.frame_rate = params_rate(params);
 	sconfig.bps = snd_pcm_format_width(params_format(params));
 
-	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
-		sconfig.direction = SDW_DATA_DIR_RX;
-		pconfig.num = CS35L56_SDW1_PLAYBACK_PORT;
-		pconfig.ch_mask = cs35l56->rx_mask;
-	} else {
-		sconfig.direction = SDW_DATA_DIR_TX;
-		pconfig.num = CS35L56_SDW1_CAPTURE_PORT;
-		pconfig.ch_mask = cs35l56->tx_mask;
-	}
+	sconfig.direction = SDW_DATA_DIR_RX;
+	pconfig.num = CS35L56_SDW1_PLAYBACK_PORT;
+	pconfig.ch_mask = cs35l56->rx_mask;
 
 	if (pconfig.ch_mask == 0) {
 		sconfig.ch_count = params_channels(params);
@@ -776,6 +771,37 @@ static int cs35l56_ot25_dai_hw_params(struct snd_pcm_substream *substream,
 	return 0;
 }
 
+static int cs35l56_ot127_dai_hw_params(struct snd_pcm_substream *substream,
+				       struct snd_pcm_hw_params *params,
+				       struct snd_soc_dai *dai)
+{
+	struct cs35l56_private *cs35l56 = snd_soc_component_get_drvdata(dai->component);
+	struct sdw_stream_runtime *sdw_stream = snd_soc_dai_get_dma_data(dai, substream);
+	struct sdw_stream_config sconfig = { };
+	struct sdw_port_config pconfig = { };
+	int ret;
+
+	dev_dbg(cs35l56->base.dev, "%s: rate %d\n", __func__, params_rate(params));
+
+	if (!cs35l56->base.init_done)
+		return -ENODEV;
+
+	if (!sdw_stream)
+		return -EINVAL;
+
+	snd_sdw_params_to_config(substream, params, &sconfig, &pconfig);
+	pconfig.num = CS35L56_SDW1_CAPTURE_PORT;
+
+	ret = sdw_stream_add_slave(cs35l56->sdw_peripheral, &sconfig, &pconfig,
+				   1, sdw_stream);
+	if (ret) {
+		dev_err(dai->dev, "Failed to add OT127 stream: %d\n", ret);
+		return ret;
+	}
+
+	return 0;
+}
+
 static const struct snd_soc_dai_ops cs35l56_sdw_dai_ops = {
 	.set_tdm_slot = cs35l56_sdw_dai_set_tdm_slot,
 	.shutdown = cs35l56_sdw_dai_shutdown,
@@ -789,6 +815,14 @@ static const struct snd_soc_dai_ops cs35l56_ot25_dai_ops = {
 	.hw_params = cs35l56_ot25_dai_hw_params,
 	.hw_free = cs35l56_sdw_dai_hw_free,
 	.set_stream = cs35l56_sdw_dai_set_stream,
+};
+
+static const struct snd_soc_dai_ops cs35l56_ot127_dai_ops = {
+	.shutdown = cs35l56_sdw_dai_shutdown,
+	.hw_params = cs35l56_ot127_dai_hw_params,
+	.hw_free = cs35l56_sdw_dai_hw_free,
+	.set_stream = cs35l56_sdw_dai_set_stream,
+	.get_stream = asoc_sdw_c_amp_get_sdw_stream,
 };
 
 static struct snd_soc_dai_driver cs35l56_dai[] = {
@@ -837,7 +871,7 @@ static struct snd_soc_dai_driver cs35l56_dai[] = {
 			.formats = CS35L56_TX_FORMATS,
 		},
 		.symmetric_rate = 1,
-		.ops = &cs35l56_sdw_dai_ops,
+		.ops = PTR_IF(IS_REACHABLE(CONFIG_SND_SOC_SDW_UTILS), &cs35l56_ot127_dai_ops),
 	},
 	{
 		.name = "cs35l56-ot25",
@@ -2475,6 +2509,9 @@ static void __exit cs35l56_modexit(void)
 module_exit(cs35l56_modexit);
 
 MODULE_DESCRIPTION("ASoC CS35L56 driver");
+#if IS_REACHABLE(CONFIG_SND_SOC_SDW_UTILS)
+MODULE_IMPORT_NS("SND_SOC_SDW_UTILS");
+#endif
 MODULE_IMPORT_NS("SND_SOC_CS35L56_SHARED");
 MODULE_IMPORT_NS("SND_SOC_CS_AMP_LIB");
 MODULE_AUTHOR("Richard Fitzgerald <rf@opensource.cirrus.com>");
