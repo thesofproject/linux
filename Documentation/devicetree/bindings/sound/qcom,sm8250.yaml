@@ -17,6 +17,9 @@ properties:
   compatible:
     oneOf:
       - items:
+          - const: arduino,monza-sndcard
+          - const: qcom,qcs8275-sndcard
+      - items:
           - enum:
               - lenovo,yoga-c630-sndcard
               - qcom,db845c-sndcard
@@ -57,6 +60,9 @@ properties:
           - qcom,sc8280xp-sndcard
           - qcom,sdm660-sndcard
           - qcom,sdm845-sndcard
+          - qcom,shikra-cqm-sndcard
+          - qcom,shikra-cqs-sndcard
+          - qcom,shikra-iqs-sndcard
           - qcom,sm8250-sndcard
           - qcom,sm8450-sndcard
           - qcom,x1e80100-sndcard
