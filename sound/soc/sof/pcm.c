@@ -160,10 +160,12 @@ static int sof_pcm_hw_params(struct snd_soc_component *component,
 	}
 
 	platform_params = &spcm->platform_params[substream->stream];
-	ret = snd_sof_pcm_platform_hw_params(sdev, substream, params, platform_params);
-	if (ret < 0) {
-		spcm_err(spcm, substream->stream, "platform hw params failed\n");
-		return ret;
+	if (!spcm->stream[substream->stream].hostless) {
+		ret = snd_sof_pcm_platform_hw_params(sdev, substream, params, platform_params);
+		if (ret < 0) {
+			spcm_err(spcm, substream->stream, "platform hw params failed\n");
+			return ret;
+		}
 	}
 
 	/* if this is a repeated hw_params without hw_free, skip setting up widgets */
@@ -174,7 +176,7 @@ static int sof_pcm_hw_params(struct snd_soc_component *component,
 			return ret;
 	}
 
-	if (!sdev->dspless_mode_selected) {
+	if (!sdev->dspless_mode_selected && !spcm->stream[substream->stream].hostless) {
 		int host_comp_id = spcm->stream[substream->stream].comp_id;
 
 		host_widget = snd_sof_find_swidget_by_comp_id(sdev, host_comp_id);
@@ -190,7 +192,7 @@ static int sof_pcm_hw_params(struct snd_soc_component *component,
 	}
 
 	/* create compressed page table for audio firmware */
-	if (runtime->buffer_changed) {
+	if (!spcm->stream[substream->stream].hostless && runtime->buffer_changed) {
 		struct snd_dma_buffer *dmab = snd_pcm_get_dma_buf(substream);
 
 		ret = snd_sof_create_page_table(component->dev, dmab,
@@ -217,7 +219,8 @@ static int sof_pcm_stream_free(struct snd_sof_dev *sdev,
 
 	if (spcm->prepared[substream->stream]) {
 		/* stop DMA first if needed */
-		if (pcm_ops && pcm_ops->platform_stop_during_hw_free)
+		if (!spcm->stream[substream->stream].hostless &&
+		    pcm_ops && pcm_ops->platform_stop_during_hw_free)
 			snd_sof_pcm_platform_trigger(sdev, substream,
 						     SNDRV_PCM_TRIGGER_STOP);
 
@@ -237,12 +240,14 @@ static int sof_pcm_stream_free(struct snd_sof_dev *sdev,
 	}
 
 	/* reset the DMA */
-	ret = snd_sof_pcm_platform_hw_free(sdev, substream);
-	if (ret < 0) {
-		spcm_err(spcm, substream->stream,
-			 "platform hw free failed %d\n", ret);
-		if (!err)
-			err = ret;
+	if (!spcm->stream[substream->stream].hostless) {
+		ret = snd_sof_pcm_platform_hw_free(sdev, substream);
+		if (ret < 0) {
+			spcm_err(spcm, substream->stream,
+				 "platform hw free failed %d\n", ret);
+			if (!err)
+				err = ret;
+		}
 	}
 
 	/* free widget list */
@@ -445,7 +450,8 @@ static int sof_pcm_trigger(struct snd_soc_component *component,
 		 * They don't use Deep Buffer
 		 */
 		if (sdev->system_suspend_target == SOF_SUSPEND_S0IX &&
-		    substream->stream == SNDRV_PCM_STREAM_CAPTURE &&
+		    (substream->stream == SNDRV_PCM_STREAM_CAPTURE ||
+		     spcm->stream[substream->stream].hostless) &&
 		    spcm->stream[substream->stream].d0i3_compatible &&
 		    spcm->stream[substream->stream].dsp_max_burst_size_in_ms <= 1) {
 			spcm->stream[substream->stream].suspend_ignored = true;
@@ -466,7 +472,7 @@ static int sof_pcm_trigger(struct snd_soc_component *component,
 		return -EINVAL;
 	}
 
-	if (!ipc_first)
+	if (!ipc_first && !spcm->stream[substream->stream].hostless)
 		snd_sof_pcm_platform_trigger(sdev, substream, cmd);
 
 	if (pcm_ops && pcm_ops->trigger)
@@ -476,14 +482,15 @@ static int sof_pcm_trigger(struct snd_soc_component *component,
 	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
 	case SNDRV_PCM_TRIGGER_START:
 		/* invoke platform trigger to start DMA only if pcm_ops is successful */
-		if (ipc_first && !ret)
+		if (ipc_first && !ret && !spcm->stream[substream->stream].hostless)
 			snd_sof_pcm_platform_trigger(sdev, substream, cmd);
 		break;
 	case SNDRV_PCM_TRIGGER_SUSPEND:
 	case SNDRV_PCM_TRIGGER_PAUSE_PUSH:
 	case SNDRV_PCM_TRIGGER_STOP:
 		/* invoke platform trigger to stop DMA even if pcm_ops isn't set or if it failed */
-		if (!pcm_ops || !pcm_ops->platform_stop_during_hw_free)
+		if (!spcm->stream[substream->stream].hostless &&
+		    (!pcm_ops || !pcm_ops->platform_stop_during_hw_free))
 			snd_sof_pcm_platform_trigger(sdev, substream, cmd);
 
 		/*
@@ -520,6 +527,10 @@ static snd_pcm_uframes_t sof_pcm_pointer(struct snd_soc_component *component,
 	if (rtd->dai_link->no_pcm)
 		return 0;
 
+	spcm = snd_sof_find_spcm_dai(component, rtd);
+	if (spcm && spcm->stream[substream->stream].hostless)
+		return 0;
+
 	if (pcm_ops && pcm_ops->pointer)
 		ret = pcm_ops->pointer(component, substream, &host);
 
@@ -530,7 +541,6 @@ static snd_pcm_uframes_t sof_pcm_pointer(struct snd_soc_component *component,
 	if (sof_ops(sdev)->pcm_pointer)
 		return sof_ops(sdev)->pcm_pointer(sdev, substream);
 
-	spcm = snd_sof_find_spcm_dai(component, rtd);
 	if (!spcm)
 		return -EINVAL;
 
@@ -592,6 +602,12 @@ static int sof_pcm_open(struct snd_soc_component *component,
 	spcm->stream[substream->stream].substream = substream;
 	spcm->prepared[substream->stream] = false;
 
+	if (spcm->stream[substream->stream].hostless) {
+		if (spcm->stream[substream->stream].d0i3_compatible)
+			runtime->hw.info |= SNDRV_PCM_INFO_RESUME;
+		return 0;
+	}
+
 	ret = snd_sof_pcm_platform_open(sdev, substream);
 	if (ret < 0) {
 		spcm_err(spcm, substream->stream,
@@ -626,14 +642,16 @@ static int sof_pcm_close(struct snd_soc_component *component,
 
 	spcm_dbg(spcm, substream->stream, "Entry: close\n");
 
-	err = snd_sof_pcm_platform_close(sdev, substream);
-	if (err < 0) {
-		spcm_err(spcm, substream->stream,
-			 "platform pcm close failed %d\n", err);
-		/*
-		 * keep going, no point in preventing the close
-		 * from happening
-		 */
+	if (!spcm->stream[substream->stream].hostless) {
+		err = snd_sof_pcm_platform_close(sdev, substream);
+		if (err < 0) {
+			spcm_err(spcm, substream->stream,
+				 "platform pcm close failed %d\n", err);
+			/*
+			 * keep going, no point in preventing the close
+			 * from happening
+			 */
+		}
 	}
 
 	spcm->stream[substream->stream].substream = NULL;
@@ -768,6 +786,18 @@ int sof_pcm_dai_link_fixup(struct snd_soc_pcm_runtime *rtd, struct snd_pcm_hw_pa
 }
 EXPORT_SYMBOL(sof_pcm_dai_link_fixup);
 
+static int sof_pcm_card_dev_disconnect(struct snd_device *device)
+{
+	struct snd_sof_dev *sdev = device->device_data;
+
+	sof_client_card_disconnect_dispatcher(sdev);
+	return 0;
+}
+
+static const struct snd_device_ops sof_pcm_card_dev_ops = {
+	.dev_disconnect = sof_pcm_card_dev_disconnect,
+};
+
 static int sof_pcm_probe(struct snd_soc_component *component)
 {
 	struct snd_sof_dev *sdev = snd_soc_component_get_drvdata(component);
@@ -796,9 +826,20 @@ static int sof_pcm_probe(struct snd_soc_component *component)
 	}
 
 	ret = snd_sof_load_topology(component, tplg_filename);
-	if (ret < 0)
+	if (ret < 0) {
 		dev_err(component->dev, "error: failed to load DSP topology %d\n",
 			ret);
+		goto pm_error;
+	}
+
+	if (component->card && component->card->snd_card) {
+		ret = snd_device_new(component->card->snd_card, SNDRV_DEV_LOWLEVEL,
+				     sdev, &sof_pcm_card_dev_ops);
+		if (ret < 0)
+			dev_warn(component->dev,
+				 "failed to register card disconnect hook: %d\n", ret);
+		ret = 0;
+	}
 
 pm_error:
 	pm_runtime_put_autosuspend(component->dev);
@@ -808,14 +849,25 @@ pm_error:
 
 static void sof_pcm_remove(struct snd_soc_component *component)
 {
+	struct snd_sof_dev *sdev = snd_soc_component_get_drvdata(component);
+
 	/* remove topology */
 	snd_soc_tplg_component_remove(component);
+	sdev->component = NULL;
 }
 
 static int sof_pcm_ack(struct snd_soc_component *component,
 		       struct snd_pcm_substream *substream)
 {
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
 	struct snd_sof_dev *sdev = snd_soc_component_get_drvdata(component);
+	struct snd_sof_pcm *spcm;
+
+	if (!rtd->dai_link->no_pcm) {
+		spcm = snd_sof_find_spcm_dai(component, rtd);
+		if (spcm && spcm->stream[substream->stream].hostless)
+			return 0;
+	}
 
 	return snd_sof_pcm_platform_ack(sdev, substream);
 }
