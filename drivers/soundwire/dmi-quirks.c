@@ -213,6 +213,13 @@ static const struct dmi_system_id adr_remap_quirk_table[] = {
 		},
 		.driver_data = (void *)hp_omen_16,
 	},
+	{
+		.matches = {
+			DMI_MATCH(DMI_SYS_VENDOR, "HP"),
+			DMI_EXACT_MATCH(DMI_BOARD_NAME, "8A4D"),
+		},
+		.driver_data = (void *)hp_omen_16,
+	},
 	/* PTL devices */
 	{
 		.matches = {
