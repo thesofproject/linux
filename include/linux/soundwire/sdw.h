@@ -698,6 +698,7 @@ struct sdw_slave {
 	bool first_interrupt_done;
 	bool is_mockup_device;
 	struct mutex sdw_dev_lock; /* protect callbacks/remove races */
+	struct mutex irq_lock; /* serialize handle_nested_irq and irq_dispose_mapping */
 	struct sdca_device_data sdca_data;
 };
 

@@ -49,8 +49,15 @@ void sdw_irq_delete(struct sdw_bus *bus)
 static void sdw_irq_dispose_mapping(void *data)
 {
 	struct sdw_slave *slave = data;
+	int irq;
 
-	irq_dispose_mapping(slave->irq);
+	mutex_lock(&slave->irq_lock);
+	irq = slave->irq;
+	slave->irq = 0;
+	mutex_unlock(&slave->irq_lock);
+
+	if (irq)
+		irq_dispose_mapping(irq);
 }
 
 void sdw_irq_create_mapping(struct sdw_slave *slave)

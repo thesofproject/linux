@@ -15,6 +15,7 @@ static void sdw_slave_release(struct device *dev)
 
 	of_node_put(slave->dev.of_node);
 	mutex_destroy(&slave->sdw_dev_lock);
+	mutex_destroy(&slave->irq_lock);
 	kfree(slave);
 }
 
@@ -65,6 +66,7 @@ int sdw_slave_add(struct sdw_bus *bus,
 	slave->probed = false;
 	slave->first_interrupt_done = false;
 	mutex_init(&slave->sdw_dev_lock);
+	mutex_init(&slave->irq_lock);
 
 	for (i = 0; i < SDW_MAX_PORTS; i++)
 		init_completion(&slave->port_ready[i]);
