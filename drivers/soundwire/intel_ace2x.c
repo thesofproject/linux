@@ -631,13 +631,18 @@ static int intel_link_power_down(struct sdw_intel *sdw)
 	return ret;
 }
 
-static void intel_sync_arm(struct sdw_intel *sdw)
+static void intel_sync_arm_unlocked(struct sdw_intel *sdw)
 {
 	unsigned int link_id = sdw->instance;
 
+	hdac_bus_eml_sdw_sync_arm_unlocked(sdw->link_res->hbus, link_id);
+}
+
+static void intel_sync_arm(struct sdw_intel *sdw)
+{
 	mutex_lock(sdw->link_res->shim_lock);
 
-	hdac_bus_eml_sdw_sync_arm_unlocked(sdw->link_res->hbus, link_id);
+	intel_sync_arm_unlocked(sdw);
 
 	mutex_unlock(sdw->link_res->shim_lock);
 }
@@ -1166,6 +1171,7 @@ const struct sdw_intel_hw_ops sdw_intel_lnl_hw_ops = {
 	.pre_bank_switch = intel_pre_bank_switch,
 	.post_bank_switch = intel_post_bank_switch,
 
+	.sync_arm_unlocked = intel_sync_arm_unlocked,
 	.sync_arm = intel_sync_arm,
 	.sync_go_unlocked = intel_sync_go_unlocked,
 	.sync_go = intel_sync_go,
