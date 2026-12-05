@@ -38,7 +38,7 @@ static u32 snd_sof_dsp_power_target(struct snd_sof_dev *sdev)
 	case SOF_SUSPEND_S0IX:
 		/*
 		 * Currently, the only criterion for retaining the DSP in D0
-		 * is that there are streams that ignored the suspend trigger.
+		 * is that there are streams kept running during the suspend.
 		 * Additional criteria such Soundwire clock-stop mode and
 		 * device suspend latency considerations will be added later.
 		 */
@@ -248,8 +248,7 @@ static int sof_suspend(struct device *dev, bool runtime_suspend)
 	 * suspended, it is brought back to full power and then
 	 * suspended again
 	 */
-	if (tplg_ops && tplg_ops->tear_down_all_pipelines && (old_state == SOF_DSP_PM_D0) &&
-	    (target_state != SOF_DSP_PM_D0))
+	if (tplg_ops && tplg_ops->tear_down_all_pipelines && (old_state == SOF_DSP_PM_D0))
 		tplg_ops->tear_down_all_pipelines(sdev, false);
 
 	if (sdev->fw_state != SOF_FW_BOOT_COMPLETE)
@@ -374,9 +373,8 @@ int snd_sof_suspend(struct device *dev)
 }
 EXPORT_SYMBOL(snd_sof_suspend);
 
-int snd_sof_prepare(struct device *dev)
+static void sof_set_system_suspend_target(struct snd_sof_dev *sdev)
 {
-	struct snd_sof_dev *sdev = dev_get_drvdata(dev);
 	const struct sof_dev_desc *desc = sdev->pdata->desc;
 
 	/* will suspend to S3 by default */
@@ -388,10 +386,10 @@ int snd_sof_prepare(struct device *dev)
 	 */
 	if (sdev->fw_state == SOF_FW_CRASHED ||
 	    sdev->fw_state == SOF_FW_BOOT_FAILED)
-		return 0;
+		return;
 
 	if (!desc->use_acpi_target_states)
-		return 0;
+		return;
 
 #if defined(CONFIG_ACPI)
 	switch (acpi_target_system_state()) {
@@ -413,6 +411,19 @@ int snd_sof_prepare(struct device *dev)
 		break;
 	}
 #endif
+}
+
+int snd_sof_prepare(struct device *dev)
+{
+	struct snd_sof_dev *sdev = dev_get_drvdata(dev);
+
+	sof_set_system_suspend_target(sdev);
+
+	/*
+	 * Select the streams to be kept running during the system suspend.
+	 * This must be done before the sound card is suspended.
+	 */
+	sof_pcm_suspend_prepare(sdev);
 
 	return 0;
 }
@@ -422,6 +433,7 @@ void snd_sof_complete(struct device *dev)
 {
 	struct snd_sof_dev *sdev = dev_get_drvdata(dev);
 
+	sof_pcm_suspend_complete(sdev);
 	sdev->system_suspend_target = SOF_SUSPEND_NONE;
 }
 EXPORT_SYMBOL(snd_sof_complete);
