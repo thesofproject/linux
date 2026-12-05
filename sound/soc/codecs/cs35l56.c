@@ -43,6 +43,10 @@
 #include "wm_adsp.h"
 #include "cs35l56.h"
 
+static bool cs35l56_allow_factory_cal = IS_ENABLED(CONFIG_SND_SOC_CS35L56_CAL_DEBUGFS);
+module_param_named(allow_factory_cal, cs35l56_allow_factory_cal, bool, 0444);
+MODULE_PARM_DESC(allow_factory_cal, "Enable support for factory calibration");
+
 /*
  * snd_soc_register_component() can call component_probe() on all instances
  * in a card, so deferred registration must be protected across all instances.
@@ -103,26 +107,6 @@ static void cs35l56_wait_dsp_ready(struct cs35l56_private *cs35l56)
 	flush_work(&cs35l56->dsp_work);
 }
 
-static int cs35l56_dspwait_get_volsw(struct snd_kcontrol *kcontrol,
-				     struct snd_ctl_elem_value *ucontrol)
-{
-	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
-	struct cs35l56_private *cs35l56 = snd_soc_component_get_drvdata(component);
-
-	cs35l56_wait_dsp_ready(cs35l56);
-	return snd_soc_get_volsw(kcontrol, ucontrol);
-}
-
-static int cs35l56_dspwait_put_volsw(struct snd_kcontrol *kcontrol,
-				     struct snd_ctl_elem_value *ucontrol)
-{
-	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
-	struct cs35l56_private *cs35l56 = snd_soc_component_get_drvdata(component);
-
-	cs35l56_wait_dsp_ready(cs35l56);
-	return snd_soc_put_volsw(kcontrol, ucontrol);
-}
-
 static DECLARE_TLV_DB_SCALE(vol_tlv, -10000, 25, 0);
 
 static SOC_ENUM_SINGLE_DECL(cs35l56_cal_set_status_enum, SND_SOC_NOPM, 0,
@@ -138,44 +122,32 @@ static int cs35l56_cal_set_status_ctl_get(struct snd_kcontrol *kcontrol,
 }
 
 static const struct snd_kcontrol_new cs35l56_controls[] = {
-	SOC_SINGLE_EXT("Speaker Switch",
-		       CS35L56_MAIN_RENDER_USER_MUTE, 0, 1, 1,
-		       cs35l56_dspwait_get_volsw, cs35l56_dspwait_put_volsw),
-	SOC_SINGLE_S_EXT_TLV("Speaker Volume",
-			     CS35L56_MAIN_RENDER_USER_VOLUME,
-			     CS35L56_MAIN_RENDER_USER_VOLUME_SHIFT,
-			     CS35L56_MAIN_RENDER_USER_VOLUME_MIN,
-			     CS35L56_MAIN_RENDER_USER_VOLUME_MAX,
-			     CS35L56_MAIN_RENDER_USER_VOLUME_SIGNBIT,
-			     0,
-			     cs35l56_dspwait_get_volsw,
-			     cs35l56_dspwait_put_volsw,
-			     vol_tlv),
-	SOC_SINGLE_EXT("Posture Number", CS35L56_MAIN_POSTURE_NUMBER,
-		       0, 255, 0,
-		       cs35l56_dspwait_get_volsw, cs35l56_dspwait_put_volsw),
+	SOC_SINGLE("Speaker Switch", CS35L56_MAIN_RENDER_USER_MUTE, 0, 1, 1),
+	SOC_SINGLE_S_TLV("Speaker Volume",
+			 CS35L56_MAIN_RENDER_USER_VOLUME,
+			 CS35L56_MAIN_RENDER_USER_VOLUME_SHIFT,
+			 CS35L56_MAIN_RENDER_USER_VOLUME_MIN,
+			 CS35L56_MAIN_RENDER_USER_VOLUME_MAX,
+			 CS35L56_MAIN_RENDER_USER_VOLUME_SIGNBIT,
+			 0,
+			 vol_tlv),
+	SOC_SINGLE("Posture Number", CS35L56_MAIN_POSTURE_NUMBER, 0, 255, 0),
 	SOC_ENUM_EXT_ACC("CAL_SET_STATUS", cs35l56_cal_set_status_enum,
 			 cs35l56_cal_set_status_ctl_get, NULL,
 			 SNDRV_CTL_ELEM_ACCESS_READ | SNDRV_CTL_ELEM_ACCESS_VOLATILE),
 };
 
 static const struct snd_kcontrol_new cs35l63_controls[] = {
-	SOC_SINGLE_EXT("Speaker Switch",
-		       CS35L63_MAIN_RENDER_USER_MUTE, 0, 1, 1,
-		       cs35l56_dspwait_get_volsw, cs35l56_dspwait_put_volsw),
-	SOC_SINGLE_S_EXT_TLV("Speaker Volume",
-			     CS35L63_MAIN_RENDER_USER_VOLUME,
-			     CS35L56_MAIN_RENDER_USER_VOLUME_SHIFT,
-			     CS35L56_MAIN_RENDER_USER_VOLUME_MIN,
-			     CS35L56_MAIN_RENDER_USER_VOLUME_MAX,
-			     CS35L56_MAIN_RENDER_USER_VOLUME_SIGNBIT,
-			     0,
-			     cs35l56_dspwait_get_volsw,
-			     cs35l56_dspwait_put_volsw,
-			     vol_tlv),
-	SOC_SINGLE_EXT("Posture Number", CS35L63_MAIN_POSTURE_NUMBER,
-		       0, 255, 0,
-		       cs35l56_dspwait_get_volsw, cs35l56_dspwait_put_volsw),
+	SOC_SINGLE("Speaker Switch", CS35L63_MAIN_RENDER_USER_MUTE, 0, 1, 1),
+	SOC_SINGLE_S_TLV("Speaker Volume",
+			 CS35L63_MAIN_RENDER_USER_VOLUME,
+			 CS35L56_MAIN_RENDER_USER_VOLUME_SHIFT,
+			 CS35L56_MAIN_RENDER_USER_VOLUME_MIN,
+			 CS35L56_MAIN_RENDER_USER_VOLUME_MAX,
+			 CS35L56_MAIN_RENDER_USER_VOLUME_SIGNBIT,
+			 0,
+			 vol_tlv),
+	SOC_SINGLE("Posture Number", CS35L63_MAIN_POSTURE_NUMBER, 0, 255, 0),
 	SOC_ENUM_EXT_ACC("CAL_SET_STATUS", cs35l56_cal_set_status_enum,
 			 cs35l56_cal_set_status_ctl_get, NULL,
 			 SNDRV_CTL_ELEM_ACCESS_READ | SNDRV_CTL_ELEM_ACCESS_VOLATILE),
@@ -266,42 +238,6 @@ static SOC_VALUE_ENUM_SINGLE_DECL(cs35l56_asp1tx4_enum,
 static const struct snd_kcontrol_new asp1_tx4_mux =
 	SOC_DAPM_ENUM_EXT("ASP1TX4 SRC", cs35l56_asp1tx4_enum,
 			  cs35l56_asp_tx_get, cs35l56_asp_tx_put);
-
-static SOC_VALUE_ENUM_SINGLE_DECL(cs35l56_sdw1tx1_enum,
-				CS35L56_SWIRE_DP3_CH1_INPUT,
-				0, CS35L56_SWIRETXn_SRC_MASK,
-				cs35l56_tx_input_texts,
-				cs35l56_tx_input_values);
-
-static const struct snd_kcontrol_new sdw1_tx1_mux =
-	SOC_DAPM_ENUM("SDW1TX1 SRC", cs35l56_sdw1tx1_enum);
-
-static SOC_VALUE_ENUM_SINGLE_DECL(cs35l56_sdw1tx2_enum,
-				CS35L56_SWIRE_DP3_CH2_INPUT,
-				0, CS35L56_SWIRETXn_SRC_MASK,
-				cs35l56_tx_input_texts,
-				cs35l56_tx_input_values);
-
-static const struct snd_kcontrol_new sdw1_tx2_mux =
-	SOC_DAPM_ENUM("SDW1TX2 SRC", cs35l56_sdw1tx2_enum);
-
-static SOC_VALUE_ENUM_SINGLE_DECL(cs35l56_sdw1tx3_enum,
-				CS35L56_SWIRE_DP3_CH3_INPUT,
-				0, CS35L56_SWIRETXn_SRC_MASK,
-				cs35l56_tx_input_texts,
-				cs35l56_tx_input_values);
-
-static const struct snd_kcontrol_new sdw1_tx3_mux =
-	SOC_DAPM_ENUM("SDW1TX3 SRC", cs35l56_sdw1tx3_enum);
-
-static SOC_VALUE_ENUM_SINGLE_DECL(cs35l56_sdw1tx4_enum,
-				CS35L56_SWIRE_DP3_CH4_INPUT,
-				0, CS35L56_SWIRETXn_SRC_MASK,
-				cs35l56_tx_input_texts,
-				cs35l56_tx_input_values);
-
-static const struct snd_kcontrol_new sdw1_tx4_mux =
-	SOC_DAPM_ENUM("SDW1TX4 SRC", cs35l56_sdw1tx4_enum);
 
 static int cs35l56_play_event(struct snd_soc_dapm_widget *w,
 			      struct snd_kcontrol *kcontrol, int event)
@@ -407,11 +343,6 @@ static const struct snd_soc_dapm_widget cs35l56_dapm_widgets[] = {
 	SND_SOC_DAPM_MUX("ASP1 TX3 Source", SND_SOC_NOPM, 0, 0, &asp1_tx3_mux),
 	SND_SOC_DAPM_MUX("ASP1 TX4 Source", SND_SOC_NOPM, 0, 0, &asp1_tx4_mux),
 
-	SND_SOC_DAPM_MUX("SDW1 TX1 Source", SND_SOC_NOPM, 0, 0, &sdw1_tx1_mux),
-	SND_SOC_DAPM_MUX("SDW1 TX2 Source", SND_SOC_NOPM, 0, 0, &sdw1_tx2_mux),
-	SND_SOC_DAPM_MUX("SDW1 TX3 Source", SND_SOC_NOPM, 0, 0, &sdw1_tx3_mux),
-	SND_SOC_DAPM_MUX("SDW1 TX4 Source", SND_SOC_NOPM, 0, 0, &sdw1_tx4_mux),
-
 	SND_SOC_DAPM_SIGGEN("VMON ADC"),
 	SND_SOC_DAPM_SIGGEN("IMON ADC"),
 	SND_SOC_DAPM_SIGGEN("ERRVOL ADC"),
@@ -420,6 +351,7 @@ static const struct snd_soc_dapm_widget cs35l56_dapm_widgets[] = {
 	SND_SOC_DAPM_SIGGEN("VBSTMON ADC"),
 	SND_SOC_DAPM_SIGGEN("TEMPMON ADC"),
 	SND_SOC_DAPM_SIGGEN("OT25 Reference"),
+	SND_SOC_DAPM_SIGGEN("OT127 Source"),
 
 	SND_SOC_DAPM_INPUT("Calibrate"),
 };
@@ -476,14 +408,7 @@ static const struct snd_soc_dapm_route cs35l56_audio_map[] = {
 	{ "ASP1 Capture", NULL, "ASP1TX3" },
 	{ "ASP1 Capture", NULL, "ASP1TX4" },
 
-	CS35L56_SRC_ROUTE("SDW1 TX1")
-	CS35L56_SRC_ROUTE("SDW1 TX2")
-	CS35L56_SRC_ROUTE("SDW1 TX3")
-	CS35L56_SRC_ROUTE("SDW1 TX4")
-	{ "SDW1 Capture", NULL, "SDW1 TX1 Source" },
-	{ "SDW1 Capture", NULL, "SDW1 TX2 Source" },
-	{ "SDW1 Capture", NULL, "SDW1 TX3 Source" },
-	{ "SDW1 Capture", NULL, "SDW1 TX4 Source" },
+	{ "OT127", NULL, "OT127 Source" },
 
 	{ "OT25", NULL, "OT25 Reference" },
 };
@@ -902,10 +827,10 @@ static struct snd_soc_dai_driver cs35l56_dai[] = {
 		.ops = &cs35l56_sdw_dai_ops,
 	},
 	{
-		.name = "cs35l56-sdw1c",
+		.name = "cs35l56-ot127",
 		.id = 2,
 		.capture = {
-			.stream_name = "SDW1 Capture",
+			.stream_name = "OT127",
 			.channels_min = 1,
 			.channels_max = 4,
 			.rates = CS35L56_RATES,
@@ -1611,7 +1536,7 @@ static int _cs35l56_component_probe(struct snd_soc_component *component)
 	if (ret)
 		return ret;
 
-	if (IS_ENABLED(CONFIG_SND_SOC_CS35L56_CAL_DEBUGFS))
+	if (cs35l56_allow_factory_cal)
 		cs35l56_create_cal_debugfs(&cs35l56->base, &cs35l56_cal_debugfs_fops);
 
 	queue_work(cs35l56->dsp_wq, &cs35l56->dsp_work);

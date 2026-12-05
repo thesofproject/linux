@@ -145,6 +145,7 @@ config SND_SOC_ALL_CODECS
 	imply SND_SOC_LM4857
 	imply SND_SOC_LM49453
 	imply SND_SOC_LOCHNAGAR_SC
+	imply SND_SOC_MA5311
 	imply SND_SOC_MAX98088
 	imply SND_SOC_MAX98090
 	imply SND_SOC_MAX98095
@@ -275,6 +276,7 @@ config SND_SOC_ALL_CODECS
 	imply SND_SOC_STI_SAS
 	imply SND_SOC_TAC5XX2_SDW
 	imply SND_SOC_TAS2552
+	imply SND_SOC_TAS2557
 	imply SND_SOC_TAS2562
 	imply SND_SOC_TAS2764
 	imply SND_SOC_TAS2770
@@ -909,16 +911,12 @@ config SND_SOC_CS35L56_SDW
 	help
 	  Enable support for Cirrus Logic CS35L56 boosted amplifier with SoundWire control
 
-config SND_SOC_CS35L56_CAL_DEBUGFS_COMMON
-	bool
-
 menu "CS35L56 driver options"
 	depends on SND_SOC_CS35L56
 
 config SND_SOC_CS35L56_CAL_DEBUGFS
 	bool "CS35L56 create debugfs for factory calibration"
 	depends on DEBUG_FS
-	select SND_SOC_CS35L56_CAL_DEBUGFS_COMMON
 	help
 	  Create debugfs entries used during factory-line manufacture
 	  for factory calibration.
@@ -927,7 +925,6 @@ config SND_SOC_CS35L56_CAL_DEBUGFS
 
 config SND_SOC_CS35L56_CAL_SET_CTRL
 	bool "CS35L56 ALSA control to restore factory calibration"
-	select SND_SOC_CS35L56_CAL_DEBUGFS_COMMON
 	help
 	  Allow restoring factory calibration data through an ALSA
 	  control. This is only needed on platforms without UEFI or
@@ -940,7 +937,6 @@ config SND_SOC_CS35L56_CAL_SET_CTRL
 
 config SND_SOC_CS35L56_CAL_PERFORM_CTRL
 	bool "CS35L56 ALSA control to perform factory calibration"
-	select SND_SOC_CS35L56_CAL_DEBUGFS_COMMON
 	help
 	  Allow performing factory calibration data through an ALSA
 	  control. It is recommended to use the debugfs method instead
@@ -1447,6 +1443,17 @@ config SND_SOC_LOCHNAGAR_SC
 	help
 	  This driver support the sound card functionality of the Cirrus
 	  Logic Lochnagar audio development board.
+
+config SND_SOC_MA5311
+	tristate "Iron Device MA5311 Audio Codec"
+	depends on I2C && GPIOLIB
+	select REGMAP_I2C
+	help
+	  Enable support for the Iron Device MA5311 audio codec with
+	  playback and capture over an I2S/TDM interface.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called snd-soc-ma5311.
 
 config SND_SOC_MADERA
 	tristate
@@ -2236,6 +2243,18 @@ config SND_SOC_TAC5XX2_SDW
 config SND_SOC_TAS2552
 	tristate "Texas Instruments TAS2552 Mono Audio amplifier"
 	depends on I2C
+
+config SND_SOC_TAS2557
+	tristate "Texas Instruments TAS2557 Mono Smart Amplifier"
+	depends on I2C
+	select SND_SOC_TAS2781_COMLIB
+	select SND_SOC_TAS2781_COMLIB_I2C
+	help
+	  Enable support for the Texas Instruments TAS2557 mono smart
+	  amplifier with integrated DSP. The on-chip DSP requires firmware
+	  (tas2557_uCDSP.bin) to be present in the firmware search path;
+	  audio cannot pass through the device without it. Uses the
+	  tas2781-comlib(-i2c) helpers for paged register access.
 
 config SND_SOC_TAS2562
 	tristate "Texas Instruments TAS2562 Mono Audio amplifier"
