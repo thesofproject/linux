@@ -904,6 +904,7 @@ bool snd_sof_stream_suspend_ignored(struct snd_sof_dev *sdev)
 {
 	return sdev->streams_kept_on_suspend;
 }
+EXPORT_SYMBOL(snd_sof_stream_suspend_ignored);
 
 /*
  * Generic object lookup APIs.
