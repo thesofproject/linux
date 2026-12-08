@@ -992,6 +992,10 @@ void sof_ipc4_build_time_info(struct snd_sof_dev *sdev, struct snd_sof_pcm_strea
 		}
 	}
 
+	/* hostless streams have no host copier or host DMA timestamp */
+	if (sps->hostless)
+		return;
+
 	/* both host and dai copier must be valid for time_info */
 	if (!host_copier || !dai_copier) {
 		dev_err(sdev->dev, "host or dai copier are not found\n");

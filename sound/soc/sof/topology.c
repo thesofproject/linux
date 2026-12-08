@@ -1206,6 +1206,7 @@ static int spcm_bind(struct snd_soc_component *scomp, struct snd_sof_pcm *spcm,
 	}
 
 	spcm->stream[dir].comp_id = host_widget->comp_id;
+	spcm->stream[dir].hostless = host_widget->hostless;
 
 	return 0;
 }
@@ -1550,11 +1551,19 @@ static int sof_widget_ready(struct snd_soc_component *scomp, int index,
 		}
 
 		fallthrough;
+	case snd_soc_dapm_aif_out:
+	case snd_soc_dapm_aif_in:
+		if (le32_to_cpu(tw->priv.size) == 0) {
+			swidget->hostless = true;
+			dev_dbg(scomp->dev, "tplg: hostless AIF widget %s (stream: %s)\n",
+				w->name, w->sname ? w->sname : "none");
+			break;
+		}
+		ret = sof_widget_parse_tokens(scomp, swidget, tw, token_list, token_list_size);
+		break;
 	case snd_soc_dapm_mixer:
 	case snd_soc_dapm_buffer:
 	case snd_soc_dapm_scheduler:
-	case snd_soc_dapm_aif_out:
-	case snd_soc_dapm_aif_in:
 	case snd_soc_dapm_src:
 	case snd_soc_dapm_asrc:
 	case snd_soc_dapm_siggen:
@@ -1727,7 +1736,7 @@ static int sof_widget_unload(struct snd_soc_component *scomp,
 out:
 	/* free IPC related data */
 	widget_ops = tplg_ops ? tplg_ops->widget : NULL;
-	if (widget_ops && widget_ops[swidget->id].ipc_free)
+	if (!swidget->hostless && widget_ops && widget_ops[swidget->id].ipc_free)
 		widget_ops[swidget->id].ipc_free(swidget);
 
 	ida_destroy(&swidget->output_queue_ida);
@@ -2137,7 +2146,8 @@ static int sof_route_load(struct snd_soc_component *scomp, int index,
 	 * to the DSP.
 	 */
 	if (source_swidget->id == snd_soc_dapm_out_drv ||
-	    source_swidget->id == snd_soc_dapm_output)
+	    source_swidget->id == snd_soc_dapm_output ||
+	    source_swidget->hostless)
 		goto err;
 
 	/* sink component */
@@ -2154,7 +2164,8 @@ static int sof_route_load(struct snd_soc_component *scomp, int index,
 	 * output or out_drv to the DSP
 	 */
 	if (sink_swidget->id == snd_soc_dapm_out_drv ||
-	    sink_swidget->id == snd_soc_dapm_output)
+	    sink_swidget->id == snd_soc_dapm_output ||
+	    sink_swidget->hostless)
 		goto err;
 
 	sroute->route = route;
@@ -2254,7 +2265,8 @@ static int sof_complete(struct snd_soc_component *scomp)
 				if (ret < 0)
 					return ret;
 
-				if (widget_ops && widget_ops[swidget->id].ipc_setup) {
+				if (!swidget->hostless && widget_ops &&
+				    widget_ops[swidget->id].ipc_setup) {
 					ret = widget_ops[swidget->id].ipc_setup(swidget);
 					if (ret < 0) {
 						dev_err(sdev->dev,

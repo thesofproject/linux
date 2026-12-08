@@ -702,9 +702,17 @@ struct snd_sof_dev {
 	 * notification
 	 */
 	struct list_head fw_state_handler_list;
+	struct list_head card_disconnect_handler_list;
 
 	/* to protect the ipc_rx_handler_list  and  dsp_state_handler_list list */
 	struct mutex client_event_handler_mutex;
+
+	/*
+	 * Separate mutex for card_disconnect_handler_list: disconnect
+	 * callbacks may perform blocking PCM/IPC/SoundWire teardown and
+	 * must not block sof_client_ipc_rx_dispatcher() in the IRQ thread.
+	 */
+	struct mutex card_disconnect_mutex;
 
 	/* quirks to override topology values */
 	bool mclk_id_override;
@@ -881,6 +889,7 @@ int sof_register_clients(struct snd_sof_dev *sdev);
 void sof_unregister_clients(struct snd_sof_dev *sdev);
 void sof_client_ipc_rx_dispatcher(struct snd_sof_dev *sdev, void *msg_buf);
 void sof_client_fw_state_dispatcher(struct snd_sof_dev *sdev);
+void sof_client_card_disconnect_dispatcher(struct snd_sof_dev *sdev);
 int sof_suspend_clients(struct snd_sof_dev *sdev, pm_message_t state);
 int sof_resume_clients(struct snd_sof_dev *sdev);
 #else /* CONFIG_SND_SOC_SOF_CLIENT */
@@ -914,6 +923,10 @@ static inline void sof_client_ipc_rx_dispatcher(struct snd_sof_dev *sdev, void *
 }
 
 static inline void sof_client_fw_state_dispatcher(struct snd_sof_dev *sdev)
+{
+}
+
+static inline void sof_client_card_disconnect_dispatcher(struct snd_sof_dev *sdev)
 {
 }
 

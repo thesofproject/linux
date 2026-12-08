@@ -340,6 +340,7 @@ struct snd_sof_pcm_stream {
 	struct snd_soc_dapm_widget_list *list; /* list of connected DAPM widgets */
 	bool d0i3_compatible; /* DSP can be in D0I3 when this pcm is opened */
 	bool pause_supported; /* PCM device supports PAUSE operation */
+	bool hostless; /* DSP-autonomous FE stream with no host copier or host DMA */
 	unsigned int dsp_max_burst_size_in_ms; /* The maximum size of the host DMA burst in ms */
 	/*
 	 * flag to indicate that the DSP pipelines should be kept
@@ -506,6 +507,8 @@ struct snd_sof_widget {
 
 	struct ida output_queue_ida;
 	struct ida input_queue_ida;
+
+	bool hostless;		/* Virtual AIF anchor without DSP copier */
 
 	void *private;		/* core does not touch this */
 };

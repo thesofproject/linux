@@ -10,6 +10,7 @@
 
 struct sof_ipc_fw_version;
 struct sof_ipc_cmd_hdr;
+struct snd_soc_component;
 struct snd_sof_dev;
 struct dentry;
 
@@ -46,6 +47,8 @@ struct snd_sof_widget *sof_client_ipc4_find_swidget_by_id(struct sof_client_dev 
 
 struct dentry *sof_client_get_debugfs_root(struct sof_client_dev *cdev);
 struct device *sof_client_get_dma_dev(struct sof_client_dev *cdev);
+struct snd_soc_component *sof_client_get_component(struct sof_client_dev *cdev);
+bool sof_client_is_s0ix_suspend(struct sof_client_dev *cdev);
 const struct sof_ipc_fw_version *sof_client_get_fw_version(struct sof_client_dev *cdev);
 size_t sof_client_get_ipc_max_payload_size(struct sof_client_dev *cdev);
 enum sof_ipc_type sof_client_get_ipc_type(struct sof_client_dev *cdev);
@@ -73,6 +76,13 @@ typedef void (*sof_client_fw_state_callback)(struct sof_client_dev *cdev,
 int sof_client_register_fw_state_handler(struct sof_client_dev *cdev,
 					 sof_client_fw_state_callback callback);
 void sof_client_unregister_fw_state_handler(struct sof_client_dev *cdev);
+
+/* ALSA card disconnect notification */
+typedef void (*sof_client_card_disconnect_callback)(struct sof_client_dev *cdev);
+
+int sof_client_register_card_disconnect_handler(struct sof_client_dev *cdev,
+						sof_client_card_disconnect_callback callback);
+void sof_client_unregister_card_disconnect_handler(struct sof_client_dev *cdev);
 enum sof_fw_state sof_client_get_fw_state(struct sof_client_dev *cdev);
 int sof_client_ipc_rx_message(struct sof_client_dev *cdev, void *ipc_msg, void *msg_buf);
 

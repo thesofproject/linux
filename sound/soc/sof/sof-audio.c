@@ -264,9 +264,10 @@ int sof_route_setup(struct snd_sof_dev *sdev, struct snd_soc_dapm_widget *wsourc
 	struct snd_sof_route *sroute;
 	bool route_found = false;
 
-	/* ignore routes involving virtual widgets in topology */
+	/* ignore routes involving virtual or hostless widgets in topology */
 	if (is_virtual_widget(sdev, src_widget->widget, __func__) ||
-	    is_virtual_widget(sdev, sink_widget->widget, __func__))
+	    is_virtual_widget(sdev, sink_widget->widget, __func__) ||
+	    src_widget->hostless || sink_widget->hostless)
 		return 0;
 
 	/* skip route if source/sink widget is not set up */
@@ -443,7 +444,7 @@ sof_unprepare_widgets_in_path(struct snd_sof_dev *sdev, struct snd_soc_dapm_widg
 	if (is_virtual_widget(sdev, widget, __func__))
 		return;
 
-	if (!swidget)
+	if (!swidget || swidget->hostless)
 		goto sink_unprepare;
 
 	if (swidget->spipe && swidget->spipe->direction_valid &&
@@ -491,12 +492,12 @@ sof_prepare_widgets_in_path(struct snd_sof_dev *sdev, struct snd_soc_dapm_widget
 	if (is_virtual_widget(sdev, widget, __func__))
 		return 0;
 
-	if (!swidget)
-		goto sink_prepare;
-
 	widget_ops = tplg_ops ? tplg_ops->widget : NULL;
 	if (!widget_ops)
 		return 0;
+
+	if (!swidget || swidget->hostless)
+		goto sink_prepare;
 
 	if (swidget->spipe && swidget->spipe->direction_valid &&
 	    !sof_widget_in_same_direction(swidget, dir))
@@ -559,7 +560,7 @@ static int sof_free_widgets_in_path(struct snd_sof_dev *sdev, struct snd_soc_dap
 	if (is_virtual_widget(sdev, widget, __func__))
 		return 0;
 
-	if (!swidget)
+	if (!swidget || swidget->hostless)
 		goto sink_free;
 
 	if (swidget->spipe && swidget->spipe->direction_valid &&
@@ -610,7 +611,7 @@ static int sof_set_up_widgets_in_path(struct snd_sof_dev *sdev, struct snd_soc_d
 	if (is_virtual_widget(sdev, widget, __func__))
 		return 0;
 
-	if (swidget) {
+	if (swidget && !swidget->hostless) {
 		int i;
 
 		if (swidget->spipe && swidget->spipe->direction_valid &&
@@ -799,7 +800,7 @@ int sof_widget_list_setup(struct snd_sof_dev *sdev, struct snd_sof_pcm *spcm,
 		struct snd_sof_widget *pipe_widget;
 		struct snd_sof_pipeline *spipe;
 
-		if (!swidget || sdev->dspless_mode_selected)
+		if (!swidget || swidget->hostless || sdev->dspless_mode_selected)
 			continue;
 
 		spipe = swidget->spipe;
@@ -894,13 +895,36 @@ bool snd_sof_dsp_only_d0i3_compatible_stream_active(struct snd_sof_dev *sdev)
 }
 EXPORT_SYMBOL(snd_sof_dsp_only_d0i3_compatible_stream_active);
 
+static bool sof_pcm_stream_is_suspend_ignored(struct snd_sof_pcm *spcm, int dir)
+{
+	struct snd_pcm_substream *substream = spcm->stream[dir].substream;
+	struct snd_soc_pcm_runtime *rtd;
+
+	if (spcm->stream[dir].suspend_ignored)
+		return true;
+
+	/*
+	 * Hostless D0i3-compatible streams with ignore_suspend=1 on their FE
+	 * DAI link bypass snd_pcm_suspend_all() during ASoC suspend; treat
+	 * them as suspend-ignored when selecting the S0ix DSP power target.
+	 */
+	if (substream && substream->runtime &&
+	    spcm->stream[dir].hostless && spcm->stream[dir].d0i3_compatible) {
+		rtd = snd_soc_substream_to_rtd(substream);
+		if (rtd && rtd->dai_link && rtd->dai_link->ignore_suspend)
+			return true;
+	}
+
+	return false;
+}
+
 bool snd_sof_stream_suspend_ignored(struct snd_sof_dev *sdev)
 {
 	struct snd_sof_pcm *spcm;
 
 	list_for_each_entry(spcm, &sdev->pcm_list, list) {
-		if (spcm->stream[SNDRV_PCM_STREAM_PLAYBACK].suspend_ignored ||
-		    spcm->stream[SNDRV_PCM_STREAM_CAPTURE].suspend_ignored)
+		if (sof_pcm_stream_is_suspend_ignored(spcm, SNDRV_PCM_STREAM_PLAYBACK) ||
+		    sof_pcm_stream_is_suspend_ignored(spcm, SNDRV_PCM_STREAM_CAPTURE))
 			return true;
 	}
 
