@@ -298,6 +298,7 @@ static const struct sof_dai_types sof_dais[] = {
 	{"HDA", SOF_DAI_INTEL_HDA},
 	{"DMIC", SOF_DAI_INTEL_DMIC},
 	{"ALH", SOF_DAI_INTEL_ALH},
+	{"UAOL", SOF_DAI_INTEL_UAOL},
 	{"SAI", SOF_DAI_IMX_SAI},
 	{"ESAI", SOF_DAI_IMX_ESAI},
 	{"ACPBT", SOF_DAI_AMD_BT},
@@ -1791,6 +1792,17 @@ static int sof_dai_load(struct snd_soc_component *scomp, int index,
 			return ret;
 		}
 	}
+
+	/*
+	 * The frontend DAI does not restrict the subformats of S32_LE, those
+	 * are decided when the PCM is opened, from what the backend reached can
+	 * carry. ASoC narrows what the open set to the DAI's subformats when it
+	 * sets up a frontend's runtime, so the DAI has to allow all of them.
+	 */
+	dai_drv->playback.subformats = SNDRV_PCM_SUBFMTBIT_MSBITS_20 |
+				       SNDRV_PCM_SUBFMTBIT_MSBITS_24 |
+				       SNDRV_PCM_SUBFMTBIT_MSBITS_MAX;
+	dai_drv->capture.subformats = dai_drv->playback.subformats;
 
 	dai_drv->dobj.private = spcm;
 	list_add(&spcm->list, &sdev->pcm_list);
