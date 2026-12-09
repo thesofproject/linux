@@ -3,8 +3,10 @@
  * HD-audio core bus driver
  */
 
+#include <linux/delay.h>
 #include <linux/init.h>
 #include <linux/io.h>
+#include <linux/jiffies.h>
 #include <linux/device.h>
 #include <linux/module.h>
 #include <linux/export.h>
@@ -105,6 +107,7 @@ int snd_hdac_bus_exec_verb(struct hdac_bus *bus, unsigned int addr,
 int snd_hdac_bus_exec_verb_unlocked(struct hdac_bus *bus, unsigned int addr,
 				    unsigned int cmd, unsigned int *res)
 {
+	unsigned long timeout;
 	unsigned int tmp;
 	int err;
 
@@ -115,6 +118,7 @@ int snd_hdac_bus_exec_verb_unlocked(struct hdac_bus *bus, unsigned int addr,
 		*res = -1;
 	else if (bus->sync_write)
 		res = &tmp;
+	timeout = jiffies + msecs_to_jiffies(1000);
 	for (;;) {
 		trace_hda_send_cmd(bus, cmd);
 		err = bus->ops->command(bus, cmd);
@@ -126,6 +130,14 @@ int snd_hdac_bus_exec_verb_unlocked(struct hdac_bus *bus, unsigned int addr,
 			snd_hdac_bus_reset_response_counter(bus, addr);
 			break;
 		}
+		if (time_after(jiffies, timeout)) {
+			dev_err_ratelimited(bus->dev,
+					    "command queue stuck full, dropping verb %#08x\n",
+					    cmd);
+			err = -EIO;
+			break;
+		}
+		usleep_range(20, 50);
 	}
 	if (!err && res) {
 		err = bus->ops->get_response(bus, addr, res);
