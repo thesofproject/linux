@@ -1594,7 +1594,23 @@ static int sof_sdw_card_late_probe(struct snd_soc_card *card)
 {
 	struct asoc_sdw_mc_private *ctx = snd_soc_card_get_drvdata(card);
 	struct intel_mc_ctx *intel_ctx = (struct intel_mc_ctx *)ctx->private;
-	int ret = 0;
+	struct snd_soc_pcm_runtime *rtd;
+	int stream, ret;
+
+	/*
+	 * Set the subseq of codec-to-codec link widgets so the link prepare()
+	 * will run before the DAI prepare(). This is important for DAIs that
+	 * rely on sdw_prepare_stream() running first to set up clocking.
+	 */
+	for_each_card_rtds(card, rtd) {
+		if (rtd->dai_link->ops != &sdw_c_amp_link_ops)
+			continue;
+
+		for_each_pcm_streams(stream) {
+			if (rtd->c2c_widget[stream])
+				rtd->c2c_widget[stream]->subseq = -1;
+		}
+	}
 
 	ret = asoc_sdw_card_late_probe(card);
 	if (ret < 0)
