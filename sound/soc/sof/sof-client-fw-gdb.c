@@ -205,6 +205,11 @@ static ssize_t sof_fw_gdb_dfs_read(struct file *file, char __user *buffer,
 
 	mutex_unlock(&priv->mutex);
 
+	if (count_read < 0) {
+		kfree(kbuff);
+		return count_read;
+	}
+
 	unsigned long remain = copy_to_user(buffer, kbuff, count_read);
 
 	kfree(kbuff);
@@ -320,11 +325,11 @@ static __poll_t sof_fw_gdb_dfs_poll(struct file *file, struct poll_table_struct 
 	poll_wait(file, &priv->txq, wait);
 
 	if (sof_fw_gdb_get_rx_ptrs(cdev, &head, &tail) >= 0 && tail != head)
-		mask |= POLLIN | POLLRDNORM;
+		mask |= EPOLLIN | EPOLLRDNORM;
 	/* readable */
 
 	if (sof_fw_gdb_get_tx_ptrs(cdev, &head, &tail) >= 0 && (head + 1) % RING_SIZE != tail)
-		mask |= POLLOUT | POLLWRNORM;
+		mask |= EPOLLOUT | EPOLLWRNORM;
 	/* writable */
 
 	mutex_unlock(&priv->mutex);
