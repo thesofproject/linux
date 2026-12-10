@@ -650,6 +650,27 @@ static int __maybe_unused intel_suspend(struct device *dev)
 		return 0;
 	}
 
+	/*
+	 * The sound card is suspended before the SoundWire links and the
+	 * streams which are not kept running are disabled by then: a stream
+	 * is only enabled while it is running and the card's suspend disables
+	 * all the running streams except the ones kept running during the
+	 * system suspend. Do not stop the bus under an enabled stream if the
+	 * parent stays powered, it is needed to keep the stream running.
+	 */
+	sdw->suspend_bus_retained = false;
+	if (sdw_bus_has_enabled_stream(bus)) {
+		if (intel_parent_keeps_bus_active(sdw)) {
+			sdw->suspend_bus_retained = true;
+			dev_dbg(dev, "SoundWire master %d is kept active during system suspend\n",
+				bus->link_id);
+			return 0;
+		}
+
+		dev_warn(dev, "SoundWire master %d has an enabled stream, but the parent is not kept powered\n",
+			 bus->link_id);
+	}
+
 	/* Prevent runtime PM from racing with the code below. */
 	pm_runtime_disable(dev);
 
@@ -733,6 +754,13 @@ static int __maybe_unused intel_resume(struct device *dev)
 
 	if (bus->prop.hw_disabled || !sdw->startup_done) {
 		dev_dbg(dev, "SoundWire master %d is disabled or not-started, ignoring\n",
+			bus->link_id);
+		return 0;
+	}
+
+	if (sdw->suspend_bus_retained) {
+		sdw->suspend_bus_retained = false;
+		dev_dbg(dev, "SoundWire master %d remained active during system suspend\n",
 			bus->link_id);
 		return 0;
 	}

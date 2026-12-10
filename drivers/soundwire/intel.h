@@ -78,6 +78,7 @@ struct sdw_intel {
 	struct sdw_intel_link_res *link_res;
 	bool startup_done;
 	struct sdw_intel_bpt bpt_ctx;
+	bool suspend_bus_retained;
 #ifdef CONFIG_DEBUG_FS
 	struct dentry *debugfs;
 #endif
@@ -125,6 +126,18 @@ static inline void intel_writew(void __iomem *base, int offset, u16 value)
 }
 
 #define cdns_to_intel(_cdns) container_of(_cdns, struct sdw_intel, cdns)
+
+/*
+ * The bus can only be kept active for an enabled stream during the system
+ * suspend if the parent stays powered as well.
+ */
+static inline bool intel_parent_keeps_bus_active(struct sdw_intel *sdw)
+{
+	const struct sdw_intel_link_res *res = sdw->link_res;
+
+	return res->ops && res->ops->keep_bus_active && res->dev &&
+	       res->ops->keep_bus_active(res->dev);
+}
 
 #define INTEL_MASTER_RESET_ITERATIONS	10
 
