@@ -17,7 +17,6 @@
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/workqueue.h>
-#include <sound/sof/header.h>
 #include <sound/sof/ipc4/header.h>
 
 #include "sof-client.h"
@@ -28,30 +27,8 @@
 #define SOF_IPC_CLIENT_SUSPEND_DELAY_MS	3000
 #define SOF_FS_GDB_POLL_DELAY_MS 5
 
-/*
- * We should use a free slot in the debug window, but on Tiger Lake all slots
- * are occupied. So we use the reserved space in the first page of the window.
- * That page only contains an array of descriptors in the beginning, which
- * currently occupies 180 bytes. We leave the first kilobyte reserved for future
- * compatibility but we should use a free slot on other platforms with larger
- * debug windows.
- */
-
-union sof_ipc_gdb_message {
-	struct {
-		struct sof_ipc_cmd_hdr hdr;
-		char cmd[];
-	} ipc3;
-	struct {
-		struct sof_ipc4_msg msg;
-		char cmd[];
-	} ipc4;
-} __packed;
-
 struct sof_fw_gdb_priv {
 	struct dentry *dfs_file;
-	enum sof_ipc_type ipc_type;
-	union sof_ipc_gdb_message *tx_buffer;
 	struct delayed_work poll_work;
 	wait_queue_head_t rxq;
 	wait_queue_head_t txq;
@@ -78,34 +55,15 @@ struct ring {
 
 static int sof_fw_gdb_send_message(struct sof_client_dev *cdev)
 {
-	struct sof_fw_gdb_priv *priv = cdev->data;
 	struct device *dev = &cdev->auxdev.dev;
+	struct sof_ipc4_msg msg = {
+		.primary = SOF_IPC4_MSG_TYPE_SET(SOF_IPC4_GLB_ENTER_GDB) |
+			   SOF_IPC4_MSG_DIR(SOF_IPC4_MSG_REQUEST) |
+			   SOF_IPC4_MSG_TARGET(SOF_IPC4_FW_GEN_MSG),
+	};
 	int ret;
 
-	switch (priv->ipc_type) {
-	case SOF_IPC_TYPE_3:
-	{
-		struct sof_ipc_cmd_hdr *hdr = &priv->tx_buffer->ipc3.hdr;
-
-		hdr->cmd = SOF_IPC_GLB_GDB_DEBUG;
-		hdr->size = sizeof(*hdr);
-		break;
-	}
-	case SOF_IPC_TYPE_4:
-	{
-		struct sof_ipc4_msg *msg = &priv->tx_buffer->ipc4.msg;
-
-		msg->primary = SOF_IPC4_MSG_TYPE_SET(SOF_IPC4_GLB_ENTER_GDB) |
-			SOF_IPC4_MSG_DIR(SOF_IPC4_MSG_REQUEST) |
-			SOF_IPC4_MSG_TARGET(SOF_IPC4_FW_GEN_MSG);
-		break;
-	}
-	default:
-		return -EINVAL;
-	}
-
-	/* send the message */
-	ret = sof_client_ipc_tx_message_no_reply(cdev, priv->tx_buffer);
+	ret = sof_client_ipc_tx_message_no_reply(cdev, &msg);
 	if (ret < 0)
 		dev_err(dev, "IPC message send failed: %d\n", ret);
 
@@ -412,20 +370,13 @@ static int sof_fw_gdb_probe(struct auxiliary_device *auxdev,
 	static const struct file_operations *fops;
 	struct device *dev = &auxdev->dev;
 	struct sof_fw_gdb_priv *priv;
-	size_t alloc_size;
 
 	/* allocate memory for client data */
 	priv = devm_kzalloc(&auxdev->dev, sizeof(*priv), GFP_KERNEL);
 	if (!priv)
 		return -ENOMEM;
 
-	priv->ipc_type = sof_client_get_ipc_type(cdev);
-	alloc_size = sizeof(*priv->tx_buffer);
 	INIT_DELAYED_WORK(&priv->poll_work, sof_fw_gdb_poll_work);
-
-	priv->tx_buffer = devm_kmalloc(dev, alloc_size, GFP_KERNEL);
-	if (!priv->tx_buffer)
-		return -ENOMEM;
 
 	fops = &sof_fw_gdb_fops;
 
