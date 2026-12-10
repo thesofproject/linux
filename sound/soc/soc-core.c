@@ -297,7 +297,7 @@ static void soc_free_pcm_runtime(struct snd_soc_pcm_runtime *rtd)
 	if (!rtd)
 		return;
 
-	list_del(&rtd->list);
+	list_del(&rtd->rtd_list);
 
 	flush_delayed_work(&rtd->delayed_work);
 	snd_soc_pcm_component_free(rtd);
@@ -375,7 +375,7 @@ static struct snd_soc_pcm_runtime *soc_new_pcm_runtime(
 	rtd->num_components = 0;
 
 	rtd->dev = dev;
-	INIT_LIST_HEAD(&rtd->list);
+	INIT_LIST_HEAD(&rtd->rtd_list);
 	for_each_pcm_streams(stream) {
 		INIT_LIST_HEAD(&rtd->dpcm[stream].be_clients);
 		INIT_LIST_HEAD(&rtd->dpcm[stream].fe_clients);
@@ -410,7 +410,7 @@ static struct snd_soc_pcm_runtime *soc_new_pcm_runtime(
 	rtd->pmdown_time = pmdown_time;			/* default power off timeout */
 
 	/* see for_each_card_rtds */
-	list_add_tail(&rtd->list, &card->rtd_list);
+	list_add_tail(&rtd->rtd_list, &card->rtd_list_head);
 
 	ret = device_add_groups(dev, soc_dev_attr_groups);
 	if (ret < 0)
@@ -1276,14 +1276,14 @@ int snd_soc_register_card(struct snd_soc_card *card)
 
 	dev_set_drvdata(card->dev, card);
 
-	INIT_LIST_HEAD(&card->widgets);
-	INIT_LIST_HEAD(&card->paths);
-	INIT_LIST_HEAD(&card->dapm_list);
-	INIT_LIST_HEAD(&card->aux_comp_list);
-	INIT_LIST_HEAD(&card->component_dev_list);
-	INIT_LIST_HEAD(&card->list);
-	INIT_LIST_HEAD(&card->rtd_list);
-	INIT_LIST_HEAD(&card->dapm_dirty);
+	INIT_LIST_HEAD(&card->widget_list_head);
+	INIT_LIST_HEAD(&card->path_list_head);
+	INIT_LIST_HEAD(&card->dapm_list_head);
+	INIT_LIST_HEAD(&card->dapm_dirty_list_head);
+	INIT_LIST_HEAD(&card->aux_list_head);
+	INIT_LIST_HEAD(&card->component_list_head);
+	INIT_LIST_HEAD(&card->unbound_list);
+	INIT_LIST_HEAD(&card->rtd_list_head);
 
 	card->instantiated = 0;
 	mutex_init(&card->mutex);
@@ -2051,7 +2051,13 @@ int snd_soc_of_get_dlc(struct device_node *of_node,
 	if (ret)
 		return ret;
 
-	return snd_soc_get_dlc(args, dlc);
+	ret = snd_soc_get_dlc(args, dlc);
+	if (ret) {
+		of_node_put(args->np);
+		args->np = NULL;
+	}
+
+	return ret;
 }
 EXPORT_SYMBOL_GPL(snd_soc_of_get_dlc);
 
@@ -2074,8 +2080,10 @@ int snd_soc_of_get_dai_name(struct device_node *of_node,
 	struct snd_soc_dai_link_component dlc;
 	int ret = snd_soc_of_get_dlc(of_node, NULL, &dlc, index);
 
-	if (ret == 0)
+	if (ret == 0) {
 		*dai_name = dlc.dai_name;
+		of_node_put(dlc.of_node);
+	}
 
 	return ret;
 }

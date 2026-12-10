@@ -8,6 +8,7 @@
 
 #include <linux/cleanup.h>
 #include <linux/device.h>
+#include <linux/dmi.h>
 #include <linux/module.h>
 #include <linux/soundwire/sdw.h>
 #include <linux/soundwire/sdw_type.h>
@@ -841,7 +842,12 @@ static int es9356_register_init(struct es9356_sdw_priv *es9356)
 	regmap_write(es9356->regmap, ES9356_ADC_AMIC_CTL, 0x05);
 	regmap_write(es9356->regmap, ES9356_STATE, 0x0e);
 	regmap_write(es9356->regmap, ES9356_CSM_RESET, 0x00);
-	regmap_write(es9356->regmap, ES9356_HP_TYPE, 0x08);
+	/* The MECHREVO WUJIE 14SAG uses inverted jack detection. */
+	if (dmi_match(DMI_SYS_VENDOR, "MECHREVO") &&
+	    dmi_match(DMI_BOARD_NAME, "WUJIE Series-U4GPLNAV"))
+		regmap_write(es9356->regmap, ES9356_HP_TYPE, 0x08 | BIT(4));
+	else
+		regmap_write(es9356->regmap, ES9356_HP_TYPE, 0x08);
 	regmap_write(es9356->regmap, ES9356_DAC_AUTOMUTE, 0x31);
 	regmap_write(es9356->regmap, ES9356_DAC_AUTOMUTE_WINSIZE, 0x3D);
 	regmap_write(es9356->regmap, ES9356_DAC_AUTOMUTE_RESULT1, 0x80);
@@ -1150,8 +1156,7 @@ static void es9356_sdw_remove(struct sdw_slave *slave)
 		cancel_delayed_work_sync(&es9356->button_detect_work);
 	}
 
-	if (es9356->first_hw_init)
-		pm_runtime_disable(&slave->dev);
+	pm_runtime_disable(&slave->dev);
 
 	mutex_destroy(&es9356->disable_irq_lock);
 	mutex_destroy(&es9356->pde_lock);
