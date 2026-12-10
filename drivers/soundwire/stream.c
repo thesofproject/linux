@@ -1416,7 +1416,15 @@ static int sdw_config_stream(struct device *dev,
 	}
 
 	stream->type = stream_config->type;
-	stream->transport_type = stream_config->transport_type;
+
+	/*
+	 * A peripheral doesn't need to have a special port for companion amp,
+	 * so it could be passing a normal transport type. Don't overwrite
+	 * PERIPHERAL_PERIPHERAL type if it has already been set.
+	 */
+	if (stream_config->transport_type != SDW_TRANSPORT_NOT_SPECIFIED)
+		stream->transport_type = stream_config->transport_type;
+
 	stream->params.rate = stream_config->frame_rate;
 	stream->params.bps = stream_config->bps;
 

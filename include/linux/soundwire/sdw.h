@@ -763,11 +763,11 @@ struct sdw_port_params {
 /**
  * enum sdw_transport_type: Data Port transport type
  *
- * @SDW_TRANSPORT_MANAGER_PERIPHERAL: Data is exchanged between the Manager and a Peripheral
+ * @SDW_TRANSPORT_NOT_SPECIFIED: Master/slave does not specify a transport type
  * @SDW_TRANSPORT_PERIPHERAL_PERIPHERAL: Data is exchanged between Peripherals
  */
 enum sdw_transport_type {
-	SDW_TRANSPORT_MANAGER_PERIPHERAL = 0,
+	SDW_TRANSPORT_NOT_SPECIFIED = 0,
 	SDW_TRANSPORT_PERIPHERAL_PERIPHERAL = 1,
 };
 
