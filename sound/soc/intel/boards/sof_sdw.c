@@ -1245,6 +1245,14 @@ static int create_bt_dailinks(struct snd_soc_card *card,
 	return 0;
 }
 
+static const struct snd_soc_ops sdw_c_amp_link_ops = {
+	.startup = asoc_sdw_c_amp_link_startup,
+	.prepare = asoc_sdw_c_amp_link_prepare,
+	.hw_params = asoc_sdw_c_amp_link_hw_params,
+	.hw_free = asoc_sdw_c_amp_link_hw_free,
+	.shutdown = asoc_sdw_c_amp_link_shutdown,
+};
+
 static const struct snd_soc_pcm_stream asoc_sdw_bridge_params = {
 	.formats = SNDRV_PCM_FMTBIT_S16_LE | SNDRV_PCM_FMTBIT_S20_3LE |
 		   SNDRV_PCM_FMTBIT_S24_LE,
@@ -1259,6 +1267,7 @@ static const struct snd_soc_dai_link bridge_dai_template = {
 	.stream_name = "Companion Amp",
 	.c2c_params = &asoc_sdw_bridge_params,
 	.num_c2c_params = 1,
+	.ops = &sdw_c_amp_link_ops,
 };
 
 static int create_sdw_comp_dailinks(struct snd_soc_card *card,
