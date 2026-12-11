@@ -312,39 +312,54 @@ release_stream:
 	return ret;
 }
 
-static void intel_ace2x_bpt_close_stream(struct sdw_intel *sdw, struct sdw_slave *slave,
-					 struct sdw_bpt_msg *msg)
+static int intel_ace2x_bpt_close_stream(struct sdw_intel *sdw, struct sdw_slave *slave,
+					struct sdw_bpt_msg *msg)
 {
 	struct sdw_cdns *cdns = &sdw->cdns;
+	int err = 0;
 	int ret;
 
 	ret = hda_sdw_bpt_close(cdns->dev->parent /* PCI device */, sdw->instance,
 				sdw->bpt_ctx.bpt_tx_stream,
 				&sdw->bpt_ctx.dmab_tx_bdl, sdw->bpt_ctx.bpt_rx_stream,
 				&sdw->bpt_ctx.dmab_rx_bdl);
-	if (ret < 0)
+	if (ret < 0) {
 		dev_err(cdns->dev, "%s:  hda_sdw_bpt_close failed: ret %d\n",
 			__func__, ret);
+		if (!err)
+			err = ret;
+	}
 
 	ret = sdw_deprepare_stream(cdns->bus.bpt_stream);
-	if (ret < 0)
+	if (ret < 0) {
 		dev_err(cdns->dev, "%s: sdw_deprepare_stream failed: ret %d\n",
 			__func__, ret);
+		if (!err)
+			err = ret;
+	}
 
 	ret = sdw_stream_remove_master(&cdns->bus, cdns->bus.bpt_stream);
-	if (ret < 0)
+	if (ret < 0) {
 		dev_err(cdns->dev, "%s: remove master failed: %d\n",
 			__func__, ret);
+		if (!err)
+			err = ret;
+	}
 
 	ret = sdw_stream_remove_slave(slave, cdns->bus.bpt_stream);
-	if (ret < 0)
+	if (ret < 0) {
 		dev_err(cdns->dev, "%s: remove slave failed: %d\n",
 			__func__, ret);
+		if (!err)
+			err = ret;
+	}
 
 	mutex_lock(&cdns->bus.bus_lock);
 	sdw_release_stream(cdns->bus.bpt_stream);
 	cdns->bus.bpt_stream = NULL;
 	mutex_unlock(&cdns->bus.bus_lock);
+
+	return err;
 }
 
 #define INTEL_BPT_MSG_BYTE_MIN 16
@@ -397,6 +412,7 @@ static int intel_ace2x_bpt_wait(struct sdw_intel *sdw, struct sdw_slave *slave,
 				struct sdw_bpt_msg *msg)
 {
 	struct sdw_cdns *cdns = &sdw->cdns;
+	int err;
 	int ret;
 
 	dev_dbg(cdns->dev, "BPT Transfer wait\n");
@@ -405,11 +421,14 @@ static int intel_ace2x_bpt_wait(struct sdw_intel *sdw, struct sdw_slave *slave,
 			       sdw->bpt_ctx.bpt_tx_stream, sdw->bpt_ctx.bpt_rx_stream);
 	if (ret < 0)
 		dev_err(cdns->dev, "%s: hda_sdw_bpt_wait failed: %d\n", __func__, ret);
+	err = ret;
 
 	ret = sdw_disable_stream(cdns->bus.bpt_stream);
 	if (ret < 0) {
-		dev_err(cdns->dev, "%s: sdw_stream_enable failed: %d\n",
+		dev_err(cdns->dev, "%s: sdw_disable_stream failed: %d\n",
 			__func__, ret);
+		if (!err)
+			err = ret;
 		goto err;
 	}
 
@@ -427,11 +446,15 @@ static int intel_ace2x_bpt_wait(struct sdw_intel *sdw, struct sdw_slave *slave,
 		if (ret < 0)
 			dev_err(cdns->dev, "%s: BPT Read failed %d\n", __func__, ret);
 	}
+	if (ret < 0 && !err)
+		err = ret;
 
 err:
-	intel_ace2x_bpt_close_stream(sdw, slave, msg);
+	ret = intel_ace2x_bpt_close_stream(sdw, slave, msg);
+	if (ret < 0 && !err)
+		err = ret;
 
-	return ret;
+	return err;
 }
 
 /*
