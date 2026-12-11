@@ -1106,11 +1106,13 @@ static void hda_generic_machine_select(struct snd_sof_dev *sdev,
 					 * The quirk provides the complete topology name
 					 * (including the .tplg extension), so set it as
 					 * if overridden by the user. This skips all
-					 * topology name fixups later.
+					 * topology name fixups later, and it is not
+					 * replaced with function topologies either.
 					 */
 					hda_mach->drv_name = mach_alt->drv_name;
 					hda_mach->sof_tplg_filename = mach_alt->sof_tplg_filename;
 					pdata->tplg_filename = mach_alt->sof_tplg_filename;
+					pdata->disable_function_topology = true;
 					tplg_fixup = false;
 					dev_dbg(bus->dev, "using quirk for HDA machine driver\n");
 				}
