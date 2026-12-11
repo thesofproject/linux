@@ -2513,6 +2513,21 @@ static const struct snd_soc_tplg_ops sof_dspless_tplg_ops = {
 	.bytes_ext_ops_count = ARRAY_SIZE(sof_dspless_bytes_ext_ops),
 };
 
+bool sof_function_topology_enabled(struct snd_sof_dev *sdev)
+{
+	struct snd_sof_pdata *sof_pdata = sdev->pdata;
+
+	return !sof_pdata->disable_function_topology && !disable_function_topology &&
+	       sof_pdata->machine && sof_pdata->machine->get_function_tplg_files;
+}
+
+static bool sof_tplg_file_exists(struct device *dev, const char *file)
+{
+	const struct firmware *fw __free(firmware) = NULL;
+
+	return !firmware_request_nowarn(&fw, file, dev);
+}
+
 int snd_sof_load_topology(struct snd_soc_component *scomp, const char *file)
 {
 	struct snd_sof_dev *sdev = snd_soc_component_get_drvdata(scomp);
@@ -2528,8 +2543,7 @@ int snd_sof_load_topology(struct snd_soc_component *scomp, const char *file)
 		return -ENOMEM;
 
 	/* Try to use function topologies if possible */
-	if (!sof_pdata->disable_function_topology && !disable_function_topology &&
-	    sof_pdata->machine && sof_pdata->machine->get_function_tplg_files) {
+	if (sof_function_topology_enabled(sdev)) {
 		/*
 		 * When the topology name contains 'dummy' word, it means that
 		 * there is no fallback option to monolithic topology in case
@@ -2543,6 +2557,18 @@ int snd_sof_load_topology(struct snd_soc_component *scomp, const char *file)
 		 * topology created for the configuration.
 		 */
 		bool no_fallback = strstr(file, "dummy");
+
+		/*
+		 * The monolithic topology is the fallback when any function
+		 * topology is missing. If it is not available either, use best
+		 * effort as there is no fallback option.
+		 */
+		if (!no_fallback && !sof_tplg_file_exists(scomp->dev, file)) {
+			dev_info(scomp->dev,
+				 "%s not found, using function topologies with best effort\n",
+				 file);
+			no_fallback = true;
+		}
 
 		tplg_cnt = sof_pdata->machine->get_function_tplg_files(scomp->card,
 								       sof_pdata->machine,

@@ -99,7 +99,8 @@ sof_file_profile_for_ipc_type(struct snd_sof_dev *sdev,
 			      enum sof_ipc_type ipc_type,
 			      const struct sof_dev_desc *desc,
 			      struct sof_loadable_file_profile *base_profile,
-			      struct sof_loadable_file_profile *out_profile)
+			      struct sof_loadable_file_profile *out_profile,
+			      bool tplg_optional)
 {
 	struct snd_sof_pdata *plat_data = sdev->pdata;
 	bool fw_lib_path_allocated = false;
@@ -191,8 +192,18 @@ sof_file_profile_for_ipc_type(struct snd_sof_dev *sdev,
 	    sof_platform_uses_generic_loader(sdev))
 		ret = sof_test_firmware_file(dev, out_profile, NULL);
 
-	if (!ret)
+	if (!ret) {
 		ret = sof_test_topology_file(dev, out_profile);
+		/*
+		 * The monolithic topology is optional when only the function
+		 * topologies can be used, they are used with best effort then.
+		 */
+		if (ret && ret != -ENOMEM && tplg_optional) {
+			dev_dbg(dev, "%s not found, function topologies will be used\n",
+				out_profile->tplg_name);
+			ret = 0;
+		}
+	}
 
 out:
 	if (ret) {
@@ -265,7 +276,6 @@ static void sof_print_profile_info(struct snd_sof_dev *sdev,
 				   enum sof_ipc_type ipc_type,
 				   struct sof_loadable_file_profile *profile)
 {
-	struct snd_sof_pdata *plat_data = sdev->pdata;
 	struct device *dev = sdev->dev;
 
 	if (ipc_type != profile->ipc_type)
@@ -283,27 +293,26 @@ static void sof_print_profile_info(struct snd_sof_dev *sdev,
 	if (profile->fw_lib_path)
 		dev_info(dev, " Firmware lib path: %s\n", profile->fw_lib_path);
 
-	if (plat_data->machine && plat_data->machine->get_function_tplg_files &&
-	    !plat_data->disable_function_topology)
+	if (sof_function_topology_enabled(sdev))
 		dev_info(dev, " Topology file:     function topologies\n");
 	else
 		dev_info(dev, " Topology file:     %s/%s\n",
 			 profile->tplg_path, profile->tplg_name);
 }
 
-int sof_create_ipc_file_profile(struct snd_sof_dev *sdev,
-				struct sof_loadable_file_profile *base_profile,
-				struct sof_loadable_file_profile *out_profile)
+static int sof_find_ipc_file_profile(struct snd_sof_dev *sdev,
+				     struct sof_loadable_file_profile *base_profile,
+				     struct sof_loadable_file_profile *out_profile,
+				     bool tplg_optional)
 {
 	const struct sof_dev_desc *desc = sdev->pdata->desc;
 	int ipc_fallback_start, ret, i;
 
-	memset(out_profile, 0, sizeof(*out_profile));
-
 	ret = sof_file_profile_for_ipc_type(sdev, base_profile->ipc_type, desc,
-					    base_profile, out_profile);
+					    base_profile, out_profile,
+					    tplg_optional);
 	if (!ret)
-		goto out;
+		return 0;
 
 	/*
 	 * No firmware file was found for the requested IPC type, as fallback
@@ -323,12 +332,35 @@ int sof_create_ipc_file_profile(struct snd_sof_dev *sdev,
 			continue;
 
 		ret = sof_file_profile_for_ipc_type(sdev, i, desc, base_profile,
-						    out_profile);
+						    out_profile, tplg_optional);
 		if (!ret)
 			break;
 	}
 
-out:
+	return ret;
+}
+
+int sof_create_ipc_file_profile(struct snd_sof_dev *sdev,
+				struct sof_loadable_file_profile *base_profile,
+				struct sof_loadable_file_profile *out_profile)
+{
+	int ret;
+
+	memset(out_profile, 0, sizeof(*out_profile));
+
+	ret = sof_find_ipc_file_profile(sdev, base_profile, out_profile, false);
+
+	/*
+	 * No IPC type has both the firmware and the monolithic topology. If
+	 * the function topologies can be used, accept an IPC type without the
+	 * monolithic topology, its function topologies are then used with
+	 * best effort. Prefer the IPC types with a monolithic topology, so
+	 * that the IPC fallback is not affected when it is available.
+	 */
+	if (ret && ret != -ENOMEM && sof_function_topology_enabled(sdev))
+		ret = sof_find_ipc_file_profile(sdev, base_profile, out_profile,
+						true);
+
 	if (ret)
 		sof_print_missing_firmware_info(sdev, base_profile->ipc_type,
 						base_profile);
