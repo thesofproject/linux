@@ -154,8 +154,9 @@ static int hda_codec_probe(struct snd_sof_dev *sdev, int address)
 
 	do {
 		mutex_lock(&hbus->core.cmd_mutex);
-		snd_hdac_bus_send_cmd(&hbus->core, hda_cmd);
-		snd_hdac_bus_get_response(&hbus->core, address, &resp);
+		/* don't pick up a stale response if the verb wasn't queued */
+		if (!snd_hdac_bus_send_cmd(&hbus->core, hda_cmd))
+			snd_hdac_bus_get_response(&hbus->core, address, &resp);
 		mutex_unlock(&hbus->core.cmd_mutex);
 	} while (resp == -1 && retry++ < CODEC_PROBE_RETRIES);
 
