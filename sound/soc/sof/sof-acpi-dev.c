@@ -22,14 +22,6 @@
 /* platform specific devices */
 #include "intel/shim.h"
 
-static char *fw_path;
-module_param(fw_path, charp, 0444);
-MODULE_PARM_DESC(fw_path, "deprecated - moved to snd-sof module.");
-
-static char *tplg_path;
-module_param(tplg_path, charp, 0444);
-MODULE_PARM_DESC(tplg_path, "deprecated - moved to snd-sof module.");
-
 static int sof_acpi_debug;
 module_param_named(sof_acpi_debug, sof_acpi_debug, int, 0444);
 MODULE_PARM_DESC(sof_acpi_debug, "SOF ACPI debug options (0x0 all off)");
@@ -75,8 +67,6 @@ int sof_acpi_probe(struct platform_device *pdev, const struct sof_dev_desc *desc
 	sof_pdata->dev = &pdev->dev;
 
 	sof_pdata->ipc_file_profile_base.ipc_type = desc->ipc_default;
-	sof_pdata->ipc_file_profile_base.fw_path = fw_path;
-	sof_pdata->ipc_file_profile_base.tplg_path = tplg_path;
 
 	/* set callback to be called on successful device probe to enable runtime_pm */
 	sof_pdata->sof_probe_complete = sof_acpi_probe_complete;

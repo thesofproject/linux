@@ -20,33 +20,9 @@
 #include "ops.h"
 #include "sof-pci-dev.h"
 
-static char *fw_path;
-module_param(fw_path, charp, 0444);
-MODULE_PARM_DESC(fw_path, "deprecated - moved to snd-sof module.");
-
-static char *fw_filename;
-module_param(fw_filename, charp, 0444);
-MODULE_PARM_DESC(fw_filename, "deprecated - moved to snd-sof module.");
-
-static char *lib_path;
-module_param(lib_path, charp, 0444);
-MODULE_PARM_DESC(lib_path, "deprecated - moved to snd-sof module.");
-
-static char *tplg_path;
-module_param(tplg_path, charp, 0444);
-MODULE_PARM_DESC(tplg_path, "deprecated - moved to snd-sof module.");
-
-static char *tplg_filename;
-module_param(tplg_filename, charp, 0444);
-MODULE_PARM_DESC(tplg_filename, "deprecated - moved to snd-sof module.");
-
 static int sof_pci_debug;
 module_param_named(sof_pci_debug, sof_pci_debug, int, 0444);
 MODULE_PARM_DESC(sof_pci_debug, "SOF PCI debug options (0x0 all off)");
-
-static int sof_pci_ipc_type = -1;
-module_param_named(ipc_type, sof_pci_ipc_type, int, 0444);
-MODULE_PARM_DESC(ipc_type, "deprecated - moved to snd-sof module.");
 
 static const char *sof_dmi_override_tplg_name;
 static bool sof_dmi_use_community_key;
@@ -234,19 +210,7 @@ int sof_pci_probe(struct pci_dev *pci, const struct pci_device_id *pci_id)
 
 	path_override = &sof_pdata->ipc_file_profile_base;
 
-	if (sof_pci_ipc_type < 0) {
-		path_override->ipc_type = desc->ipc_default;
-	} else if (sof_pci_ipc_type < SOF_IPC_TYPE_COUNT) {
-		path_override->ipc_type = sof_pci_ipc_type;
-	} else {
-		dev_err(dev, "Invalid IPC type requested: %d\n", sof_pci_ipc_type);
-		return -EINVAL;
-	}
-
-	path_override->fw_path = fw_path;
-	path_override->fw_name = fw_filename;
-	path_override->fw_lib_path = lib_path;
-	path_override->tplg_path = tplg_path;
+	path_override->ipc_type = desc->ipc_default;
 
 	if (dmi_check_system(community_key_platforms) &&
 	    sof_dmi_use_community_key) {
@@ -256,15 +220,11 @@ int sof_pci_probe(struct pci_dev *pci, const struct pci_device_id *pci_id)
 
 	/*
 	 * the topology filename will be provided in the machine descriptor, unless
-	 * it is overridden by a module parameter or DMI quirk.
+	 * it is overridden by a DMI quirk.
 	 */
-	if (tplg_filename) {
-		path_override->tplg_name = tplg_filename;
-	} else {
-		dmi_check_system(sof_tplg_table);
-		if (sof_dmi_override_tplg_name)
-			path_override->tplg_name = sof_dmi_override_tplg_name;
-	}
+	dmi_check_system(sof_tplg_table);
+	if (sof_dmi_override_tplg_name)
+		path_override->tplg_name = sof_dmi_override_tplg_name;
 
 	/* set callback to be called on successful device probe to enable runtime_pm */
 	sof_pdata->sof_probe_complete = sof_pci_probe_complete;
