@@ -745,6 +745,7 @@ extern struct snd_compress_ops sof_compressed_ops;
 /*
  * Firmware (firmware, libraries, topologies) file location
  */
+bool sof_function_topology_enabled(struct snd_sof_dev *sdev);
 int sof_create_ipc_file_profile(struct snd_sof_dev *sdev,
 				struct sof_loadable_file_profile *base_profile,
 				struct sof_loadable_file_profile *out_profile);

@@ -7,6 +7,7 @@
 #include <linux/device.h>
 #include <linux/export.h>
 #include <linux/module.h>
+#include <linux/string.h>
 #include <sound/soc-acpi.h>
 
 #if IS_ENABLED(CONFIG_ACPI)
@@ -209,6 +210,12 @@ int snd_soc_acpi_sof_get_platform_name(struct device *dev,
 	int ret;
 
 	/* platform must hold at least SND_SOC_ACPI_SOF_PLATFORM_NAME_MAX bytes */
+	if (mach->mach_params.tplg_platform) {
+		strscpy(platform, mach->mach_params.tplg_platform,
+			SND_SOC_ACPI_SOF_PLATFORM_NAME_MAX);
+		return 0;
+	}
+
 	ret = sscanf(mach->sof_tplg_filename, "sof-%7[^-]-*.tplg", platform);
 	if (ret != 1) {
 		dev_err(dev, "Invalid platform name of tplg %s\n",

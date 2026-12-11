@@ -9,6 +9,7 @@
 #include <linux/dmi.h>
 #include <sound/soc-acpi.h>
 #include <sound/soc-acpi-intel-match.h>
+#include "sof-function-topology-lib.h"
 
 static const struct dmi_system_id hda_pdm1_dmic[] = {
 	{
@@ -51,6 +52,7 @@ struct snd_soc_acpi_mach snd_soc_acpi_intel_hda_machines[] = {
 		.machine_quirk = hda_dmic_pdm1_quirk,
 		.sof_tplg_filename = "sof-hda-generic", /* the tplg suffix is added at run time */
 		.tplg_quirk_mask = SND_SOC_ACPI_TPLG_INTEL_DMIC_NUMBER,
+		.get_function_tplg_files = sof_hda_get_tplg_files,
 	},
 	{},
 };
