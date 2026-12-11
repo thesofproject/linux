@@ -7,28 +7,11 @@
 
 #include <linux/firmware.h>
 #include <linux/module.h>
-#include <linux/moduleparam.h>
 #include <linux/pm_runtime.h>
 #include <sound/sof.h>
 
 #include "sof-of-dev.h"
 #include "ops.h"
-
-static char *fw_path;
-module_param(fw_path, charp, 0444);
-MODULE_PARM_DESC(fw_path, "deprecated - moved to snd-sof module.");
-
-static char *fw_filename;
-module_param(fw_filename, charp, 0444);
-MODULE_PARM_DESC(fw_filename, "deprecated - moved to snd-sof module.");
-
-static char *tplg_path;
-module_param(tplg_path, charp, 0444);
-MODULE_PARM_DESC(tplg_path, "deprecated - moved to snd-sof module.");
-
-static char *tplg_filename;
-module_param(tplg_filename, charp, 0444);
-MODULE_PARM_DESC(tplg_filename, "deprecated - moved to snd-sof module.");
 
 EXPORT_DEV_PM_OPS(sof_of_pm) = {
 	.prepare = snd_sof_prepare,
@@ -72,10 +55,6 @@ int sof_of_probe(struct platform_device *pdev)
 	sof_pdata->dev = &pdev->dev;
 
 	sof_pdata->ipc_file_profile_base.ipc_type = desc->ipc_default;
-	sof_pdata->ipc_file_profile_base.fw_path = fw_path;
-	sof_pdata->ipc_file_profile_base.tplg_path = tplg_path;
-	sof_pdata->ipc_file_profile_base.fw_name = fw_filename;
-	sof_pdata->ipc_file_profile_base.tplg_name = tplg_filename;
 
 	/* set callback to be called on successful device probe to enable runtime_pm */
 	sof_pdata->sof_probe_complete = sof_of_probe_complete;
