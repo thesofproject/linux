@@ -78,6 +78,8 @@ static int sof_probes_compr_shutdown(struct snd_compr_stream *cstream,
 	size_t num_desc;
 	int i, ret;
 
+	mutex_lock(&priv->lock);
+
 	/* disconnect all probe points */
 	ret = ipc->points_info(cdev, &desc, &num_desc,
 			       PROBES_INFO_ACTIVE_PROBES);
@@ -94,14 +96,16 @@ exit:
 	ret = ipc->deinit(cdev);
 	if (ret < 0)
 		dev_err(dai->dev, "Failed to deinit probe: %d\n", ret);
+	/* the host ring may still be written by firmware if deinit failed */
+	priv->teardown_failed = ret < 0;
 
 	priv->extractor_stream_tag = SOF_PROBES_INVALID_NODE_ID;
+	mutex_unlock(&priv->lock);
+
 	snd_compr_free_pages(cstream);
 
 	ret = ops->shutdown(cdev, cstream, dai);
-
 	sof_client_core_module_put(cdev);
-
 	return ret;
 }
 
@@ -217,14 +221,17 @@ static ssize_t sof_probes_dfs_points_read(struct file *file, char __user *to,
 	char *buf;
 	int i, ret;
 
-	if (priv->extractor_stream_tag == SOF_PROBES_INVALID_NODE_ID) {
-		dev_warn(dev, "no extractor stream running\n");
-		return -ENOENT;
-	}
-
 	buf = kzalloc(PAGE_SIZE, GFP_KERNEL);
 	if (!buf)
 		return -ENOMEM;
+
+	mutex_lock(&priv->lock);
+
+	if (priv->extractor_stream_tag == SOF_PROBES_INVALID_NODE_ID) {
+		dev_warn(dev, "no extractor stream running\n");
+		ret = -ENOENT;
+		goto exit;
+	}
 
 	ret = pm_runtime_resume_and_get(dev);
 	if (ret < 0 && ret != -EACCES) {
@@ -265,6 +272,7 @@ pm_error:
 	pm_runtime_put_autosuspend(dev);
 
 exit:
+	mutex_unlock(&priv->lock);
 	kfree(buf);
 	return ret;
 }
@@ -298,11 +306,6 @@ sof_probes_dfs_points_write(struct file *file, const char __user *from,
 	size_t bytes;
 	int ret;
 
-	if (priv->extractor_stream_tag == SOF_PROBES_INVALID_NODE_ID) {
-		dev_warn(dev, "no extractor stream running\n");
-		return -ENOENT;
-	}
-
 	ret = parse_int_array_user(from, count, (int **)&array);
 	if (ret < 0)
 		return ret;
@@ -316,10 +319,18 @@ sof_probes_dfs_points_write(struct file *file, const char __user *from,
 
 	desc = (struct sof_probe_point_desc *)&array[1];
 
+	mutex_lock(&priv->lock);
+
+	if (priv->extractor_stream_tag == SOF_PROBES_INVALID_NODE_ID) {
+		dev_warn(dev, "no extractor stream running\n");
+		ret = -ENOENT;
+		goto unlock;
+	}
+
 	ret = pm_runtime_resume_and_get(dev);
 	if (ret < 0 && ret != -EACCES) {
 		dev_err_ratelimited(dev, "debugfs write failed to resume %d\n", ret);
-		goto exit;
+		goto unlock;
 	}
 
 	ret = sof_client_boot_dsp(cdev);
@@ -330,6 +341,9 @@ sof_probes_dfs_points_write(struct file *file, const char __user *from,
 	}
 
 	pm_runtime_put_autosuspend(dev);
+
+unlock:
+	mutex_unlock(&priv->lock);
 exit:
 	kfree(array);
 	return ret;
@@ -363,19 +377,22 @@ sof_probes_dfs_points_remove_write(struct file *file, const char __user *from,
 	int ret;
 	u32 *array;
 
-	if (priv->extractor_stream_tag == SOF_PROBES_INVALID_NODE_ID) {
-		dev_warn(dev, "no extractor stream running\n");
-		return -ENOENT;
-	}
-
 	ret = parse_int_array_user(from, count, (int **)&array);
 	if (ret < 0)
 		return ret;
 
+	mutex_lock(&priv->lock);
+
+	if (priv->extractor_stream_tag == SOF_PROBES_INVALID_NODE_ID) {
+		dev_warn(dev, "no extractor stream running\n");
+		ret = -ENOENT;
+		goto unlock;
+	}
+
 	ret = pm_runtime_resume_and_get(dev);
 	if (ret < 0) {
 		dev_err_ratelimited(dev, "debugfs write failed to resume %d\n", ret);
-		goto exit;
+		goto unlock;
 	}
 
 	ret = sof_client_boot_dsp(cdev);
@@ -386,7 +403,9 @@ sof_probes_dfs_points_remove_write(struct file *file, const char __user *from,
 	}
 
 	pm_runtime_put_autosuspend(dev);
-exit:
+
+unlock:
+	mutex_unlock(&priv->lock);
 	kfree(array);
 	return ret;
 }
@@ -464,6 +483,10 @@ static int sof_probes_client_probe(struct auxiliary_device *auxdev,
 		return -ENOMEM;
 
 	priv->host_ops = ops;
+
+	ret = devm_mutex_init(dev, &priv->lock);
+	if (ret)
+		return ret;
 
 	switch (sof_client_get_ipc_type(cdev)) {
 #ifdef CONFIG_SND_SOC_SOF_IPC4
