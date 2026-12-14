@@ -653,8 +653,10 @@ static int sof_ipc4_bytes_ext_put(struct snd_sof_control *scontrol,
 	struct snd_soc_component *scomp = scontrol->scomp;
 	struct snd_sof_dev *sdev = snd_soc_component_get_drvdata(scomp);
 	struct sof_abi_hdr *data = cdata->data;
+	struct snd_sof_widget *swidget;
 	struct sof_abi_hdr abi_hdr;
 	struct snd_ctl_tlv header;
+	bool widget_found = false;
 	int ret;
 
 	/*
@@ -706,6 +708,21 @@ static int sof_ipc4_bytes_ext_put(struct snd_sof_control *scontrol,
 		return -EINVAL;
 	}
 
+	/* find widget associated with the control */
+	list_for_each_entry(swidget, &sdev->widget_list, list) {
+		if (swidget->comp_id == scontrol->comp_id) {
+			widget_found = true;
+			break;
+		}
+	}
+
+	if (!widget_found) {
+		dev_err(scomp->dev, "Failed to find widget for kcontrol %s\n", scontrol->name);
+		return -ENOENT;
+	}
+
+	mutex_lock(&swidget->setup_mutex);
+
 	if (!scontrol->old_ipc_control_data) {
 		/*
 		 * Create a backup of the current, valid bytes control. Cover
@@ -717,8 +734,10 @@ static int sof_ipc4_bytes_ext_put(struct snd_sof_control *scontrol,
 		scontrol->old_ipc_control_data =
 			kmemdup(scontrol->ipc_control_data,
 				sizeof(*cdata) + scontrol->max_size, GFP_KERNEL);
-		if (!scontrol->old_ipc_control_data)
-			return -ENOMEM;
+		if (!scontrol->old_ipc_control_data) {
+			ret = -ENOMEM;
+			goto unlock;
+		}
 	}
 
 	/* Copy the whole binary data which includes the ABI header and the payload */
@@ -728,10 +747,11 @@ static int sof_ipc4_bytes_ext_put(struct snd_sof_control *scontrol,
 		scontrol->size = sizeof(*cdata) + sizeof(*data) + data->size;
 		kfree(scontrol->old_ipc_control_data);
 		scontrol->old_ipc_control_data = NULL;
-		return -EFAULT;
+		ret = -EFAULT;
+		goto unlock;
 	}
 
-	ret = sof_ipc4_set_get_bytes_data(sdev, scontrol, true, true);
+	ret = sof_ipc4_set_get_bytes_data(sdev, scontrol, true, false);
 	if (!ret)
 		/*
 		 * Update the cdata size. Use the payload size from the control
@@ -739,6 +759,9 @@ static int sof_ipc4_bytes_ext_put(struct snd_sof_control *scontrol,
 		 * does not get overwritten with the size of rejected data.
 		 */
 		scontrol->size = sizeof(*cdata) + sizeof(*data) + data->size;
+
+unlock:
+	mutex_unlock(&swidget->setup_mutex);
 
 	return ret;
 }
