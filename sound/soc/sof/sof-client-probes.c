@@ -48,6 +48,10 @@ static int sof_probes_compr_startup(struct snd_compr_stream *cstream,
 	if (sof_client_get_fw_state(cdev) == SOF_FW_CRASHED)
 		return -ENODEV;
 
+	/* only one probe extraction stream is supported at a time */
+	if (priv->extractor_stream_tag != SOF_PROBES_INVALID_NODE_ID)
+		return -EBUSY;
+
 	ret = sof_client_core_module_get(cdev);
 	if (ret)
 		return ret;
