@@ -129,19 +129,24 @@ static int sof_probes_compr_set_params(struct snd_compr_stream *cstream,
 
 	ret = ops->set_params(cdev, cstream, params, dai);
 	if (ret)
-		return ret;
+		goto free_pages;
 
 	ret = sof_client_boot_dsp(cdev);
 	if (ret)
-		return ret;
+		goto free_pages;
 
 	ret = ipc->init(cdev, priv->extractor_stream_tag, rtd->dma_bytes);
 	if (ret < 0) {
 		dev_err(dai->dev, "Failed to init probe: %d\n", ret);
-		return ret;
+		goto free_pages;
 	}
 
 	return 0;
+
+free_pages:
+	/* a retried SET_PARAMS allocates new pages and would leak these */
+	snd_compr_free_pages(cstream);
+	return ret;
 }
 
 static int sof_probes_compr_trigger(struct snd_compr_stream *cstream, int cmd,
@@ -603,6 +608,7 @@ static void sof_probes_client_remove(struct auxiliary_device *auxdev)
 static const struct auxiliary_device_id sof_probes_client_id_table[] = {
 	{ .name = "snd_sof.hda-probes", },
 	{ .name = "snd_sof.acp-probes", },
+	{ .name = "snd_sof.imx-probes", },
 	{},
 };
 MODULE_DEVICE_TABLE(auxiliary, sof_probes_client_id_table);
