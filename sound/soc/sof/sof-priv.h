@@ -377,6 +377,9 @@ struct snd_sof_dsp_ops {
 	u32 hw_info;
 
 	const struct dsp_arch_ops *dsp_arch_ops;
+
+	/* optional: IPC4 payload limit for a DSP mailbox smaller than SOF_IPC4_MSG_MAX_SIZE */
+	size_t ipc4_max_payload_size;
 };
 
 /* DSP architecture specific callbacks for oops and stack dumps */

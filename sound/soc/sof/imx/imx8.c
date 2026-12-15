@@ -302,6 +302,8 @@ static int imx8_ops_init(struct snd_sof_dev *sdev)
 	/* then set common imx8 ops */
 	sof_imx8_ops.dbg_dump = imx8_dump;
 	sof_imx8_ops.dsp_arch_ops = &sof_xtensa_arch_ops;
+	/* DSP outbox is 0x1000 minus the IPC4 header slot, smaller than the generic 4 KiB */
+	sof_imx8_ops.ipc4_max_payload_size = 0x1000 - IMX_IPC4_HDR_SIZE;
 	sof_imx8_ops.debugfs_add_region_item =
 		snd_sof_debugfs_add_region_item_iomem;
 

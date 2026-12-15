@@ -684,6 +684,8 @@ static int sof_ipc4_init_msg_memory(struct snd_sof_dev *sdev)
 
 	/* TODO: get max_payload_size from firmware */
 	sdev->ipc->max_payload_size = SOF_IPC4_MSG_MAX_SIZE;
+	if (sof_ops(sdev)->ipc4_max_payload_size)
+		sdev->ipc->max_payload_size = sof_ops(sdev)->ipc4_max_payload_size;
 
 	/* Allocate memory for the ipc4 container and the maximum payload */
 	msg->reply_data = devm_kzalloc(sdev->dev, sdev->ipc->max_payload_size +
