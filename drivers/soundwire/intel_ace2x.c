@@ -459,6 +459,12 @@ static void intel_shim_vs_init(struct sdw_intel *sdw)
 	doaise2 = intel_prop->doaise2;
 	dodse2 = intel_prop->dodse2;
 	clds = intel_prop->clds;
+	/*
+	 * CLDS only takes effect when CLDE is set. A non-zero CLDS
+	 * means a loopback delay is wanted, so enable it.
+	 */
+	if (clds)
+		clde = 1;
 	clss = intel_prop->clss;
 	doaise = intel_prop->doaise;
 	doais = intel_prop->doais;
