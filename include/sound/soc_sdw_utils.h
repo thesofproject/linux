@@ -62,6 +62,8 @@ struct asoc_sdw_mc_private {
 	void *private;
 	unsigned long mc_quirk;
 	int codec_info_list_count;
+	struct asoc_sdw_companion_amp_endpoint *comp_ends;
+	int num_comp_ends;
 };
 
 struct asoc_sdw_dai_info {

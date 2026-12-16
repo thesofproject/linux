@@ -1450,6 +1450,10 @@ static int sof_card_dai_links_create(struct snd_soc_card *card)
 
 	sdw_be_num = ret;
 
+	/* Used by asoc_sdw_rtd_init() to report the companion amps with their main amps */
+	ctx->comp_ends = sof_comp_ends;
+	ctx->num_comp_ends = num_comp_amps;
+
 	/* Companion amps are not in num_ends but still need a name_prefix codec_conf */
 	for (i = 0; i < num_comp_amps; i++) {
 		struct asoc_sdw_endpoint *comp_end;

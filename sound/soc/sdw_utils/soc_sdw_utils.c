@@ -1793,6 +1793,92 @@ static int asoc_sdw_find_codec_info_dai_index(const struct asoc_sdw_codec_info *
 	return -ENOENT;
 }
 
+static bool asoc_sdw_spk_component_found(const char *spk_components, const char *name)
+{
+	size_t len = strlen(name);
+	const char *p = spk_components;
+
+	while (p) {
+		const char *next = strchr(p, '+');
+		size_t l = next ? next - p : strlen(p);
+
+		if (l == len && !strncmp(p, name, len))
+			return true;
+		p = next ? next + 1 : NULL;
+	}
+
+	return false;
+}
+
+/*
+ * A companion amp gets its audio data from its main amp, so report it in the same "spk:"
+ * tag as the main amp. UCM expects the "spk:" tag in <codec>+<amp> order, e.g.
+ * "spk:rt712+rt1320" and "spk:cs42l43-spk+cs35l56", and the companion amp is in the
+ * codec, so put the companion amps of the main amps in this dai link before its speaker
+ * components.
+ */
+static int asoc_sdw_add_comp_amp_spk_components(struct snd_soc_pcm_runtime *rtd,
+						const char **spk_components)
+{
+	struct snd_soc_card *card = rtd->card;
+	struct asoc_sdw_mc_private *ctx = snd_soc_card_get_drvdata(card);
+	struct asoc_sdw_companion_amp_endpoint *comp_group;
+	struct asoc_sdw_endpoint *main_amp, *comp_end;
+	const char *comp_components = NULL;
+	struct snd_soc_dai *dai;
+	const char *name;
+	int dai_index;
+	int i, j;
+
+	/* Keep "cs35l56-bridge" of the sidecar amps uncombined to keep compatibility with UCM */
+	if (ctx->mc_quirk & SOC_SDW_SIDECAR_AMPS)
+		return 0;
+
+	for_each_rtd_codec_dais(rtd, i, dai) {
+		for (j = 0; j < ctx->num_comp_ends; j++) {
+			comp_group = &ctx->comp_ends[j];
+			main_amp = comp_group->main_amp;
+			if (!main_amp || strcmp(main_amp->codec_name, dai->component->name))
+				continue;
+
+			/* Only the speaker DAI of the main amp reports its companion amps */
+			dai_index = asoc_sdw_find_codec_info_dai_index(main_amp->codec_info,
+								       dai->name);
+			if (dai_index < 0 ||
+			    main_amp->codec_info->dais[dai_index].dai_type != SOC_SDW_DAI_TYPE_AMP)
+				continue;
+
+			list_for_each_entry(comp_end, &comp_group->comp_ends, list) {
+				name = comp_end->dai_info->component_name;
+				if (!name || asoc_sdw_spk_component_found(*spk_components, name))
+					continue;
+
+				if (!comp_components) {
+					comp_components = name;
+					continue;
+				}
+
+				if (asoc_sdw_spk_component_found(comp_components, name))
+					continue;
+
+				comp_components = devm_kasprintf(card->dev, GFP_KERNEL, "%s+%s",
+								 comp_components, name);
+				if (!comp_components)
+					return -ENOMEM;
+			}
+		}
+	}
+
+	if (comp_components) {
+		*spk_components = devm_kasprintf(card->dev, GFP_KERNEL, "%s+%s",
+						 comp_components, *spk_components);
+		if (!*spk_components)
+			return -ENOMEM;
+	}
+
+	return 0;
+}
+
 int asoc_sdw_rtd_init(struct snd_soc_pcm_runtime *rtd)
 {
 	struct snd_soc_card *card = rtd->card;
@@ -1869,9 +1955,14 @@ skip_add_controls_widgets:
 				return ret;
 		}
 
-		/* Generate the spk component string for card->components string */
+		/*
+		 * Generate the spk component string for card->components string.
+		 * The companion amps are reported by their main amp, see
+		 * asoc_sdw_add_comp_amp_spk_components().
+		 */
 		if (codec_info->dais[dai_index].dai_type == SOC_SDW_DAI_TYPE_AMP &&
-		    codec_info->dais[dai_index].component_name) {
+		    codec_info->dais[dai_index].component_name &&
+		    !rtd->dai_link->c2c_params) {
 			const char *component;
 
 			/*
@@ -1901,6 +1992,10 @@ skip_add_controls_widgets:
 	}
 
 	if (spk_components) {
+		ret = asoc_sdw_add_comp_amp_spk_components(rtd, &spk_components);
+		if (ret)
+			return ret;
+
 		/* Update card components for speaker components */
 		card->components = devm_kasprintf(card->dev, GFP_KERNEL, "%s spk:%s",
 						  card->components, spk_components);
