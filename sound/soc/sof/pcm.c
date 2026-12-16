@@ -408,6 +408,8 @@ static int sof_pcm_trigger(struct snd_soc_component *component,
 
 	switch (cmd) {
 	case SNDRV_PCM_TRIGGER_PAUSE_PUSH:
+		/* the stream is paused, it is no longer kept running */
+		spcm->stream[substream->stream].suspend_ignored = false;
 		ipc_first = true;
 		break;
 	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
@@ -446,6 +448,8 @@ static int sof_pcm_trigger(struct snd_soc_component *component,
 
 		fallthrough;
 	case SNDRV_PCM_TRIGGER_STOP:
+		/* the stream is stopped, it is no longer kept running */
+		spcm->stream[substream->stream].suspend_ignored = false;
 		ipc_first = true;
 		if (pcm_ops && pcm_ops->reset_hw_params_during_stop)
 			reset_hw_params = true;
