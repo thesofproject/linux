@@ -1901,9 +1901,27 @@ skip_add_controls_widgets:
 	}
 
 	if (spk_components) {
-		/* Update card components for speaker components */
-		card->components = devm_kasprintf(card->dev, GFP_KERNEL, "%s spk:%s",
-						  card->components, spk_components);
+		const char *spk_tag = NULL;
+
+		/*
+		 * The speakers can be in different dai links, e.g. a companion amp
+		 * link. Report all speakers in one "spk:" tag, so append to the
+		 * existing tag instead of adding a new one.
+		 */
+		if (card->components)
+			spk_tag = strstr(card->components, " spk:");
+
+		if (spk_tag) {
+			const char *end = strchrnul(spk_tag + 1, ' ');
+
+			card->components = devm_kasprintf(card->dev, GFP_KERNEL, "%.*s+%s%s",
+							  (int)(end - card->components),
+							  card->components, spk_components, end);
+		} else {
+			/* Update card components for speaker components */
+			card->components = devm_kasprintf(card->dev, GFP_KERNEL, "%s spk:%s",
+							  card->components, spk_components);
+		}
 		if (!card->components)
 			return -ENOMEM;
 	}
