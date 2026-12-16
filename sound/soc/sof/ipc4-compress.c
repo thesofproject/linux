@@ -114,7 +114,7 @@ static int sof_ipc4_compr_stream_free(struct snd_sof_dev *sdev,
 	int ret = 0;
 	int err = 0;
 
-	if (spcm->prepared[dir]) {
+	if (spcm->prepared[dir] && pcm_ops) {
 		if (spcm->pending_stop[dir])
 			pcm_ops->trigger(sdev->component, NULL, spcm,
 					 SNDRV_PCM_TRIGGER_STOP, dir);
@@ -575,6 +575,9 @@ static int sof_ipc4_compr_trigger(struct snd_soc_component *component,
 		dev_err(sdev->dev, "%s: can't find spcm\n", __func__);
 		return -EINVAL;
 	}
+
+	if (!pcm_ops)
+		return -EINVAL;
 
 	switch (cmd) {
 	case SNDRV_PCM_TRIGGER_START:
