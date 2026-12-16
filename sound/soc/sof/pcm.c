@@ -269,7 +269,11 @@ int sof_pcm_free_all_streams(struct snd_sof_dev *sdev)
 		for_each_pcm_streams(dir) {
 			substream = spcm->stream[dir].substream;
 
-			if (!substream || !substream->runtime ||
+			if (!substream || !substream->runtime)
+				continue;
+
+			/* skip the streams kept running during S0ix */
+			if (sdev->system_suspend_target == SOF_SUSPEND_S0IX &&
 			    spcm->stream[dir].suspend_ignored)
 				continue;
 
