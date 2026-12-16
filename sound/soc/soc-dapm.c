@@ -4930,6 +4930,116 @@ int snd_soc_dapm_ignore_suspend(struct snd_soc_dapm_context *dapm,
 }
 EXPORT_SYMBOL_GPL(snd_soc_dapm_ignore_suspend);
 
+static void dapm_dai_ignore_suspend_add(struct snd_soc_dapm_widget_list *changed,
+					struct snd_soc_dapm_widget *w)
+{
+	if (!w || w->ignore_suspend)
+		return;
+
+	w->ignore_suspend = 1;
+	changed->num_widgets++;
+	changed->widgets[changed->num_widgets - 1] = w;
+}
+
+/**
+ * snd_soc_dapm_dai_ignore_suspend - keep the path of a DAI powered on suspend
+ * @dai: the DAI
+ * @stream: stream direction
+ * @changed: list of the widgets changed by the call
+ *
+ * Mark the DAI widget and all the endpoints connected to it as ignoring
+ * suspend, so the path of an active stream stays powered while the card is
+ * suspended. This can be used for a stream which is kept running during the
+ * system suspend.
+ *
+ * Nothing is done if the DAI has no widget for @stream.
+ *
+ * The widgets which were not marked before are added to @changed, which must
+ * point to NULL or to a list returned by a previous call. The widgets in the
+ * list can be restored with snd_soc_dapm_restore_ignore_suspend().
+ *
+ * On error no widget is changed.
+ *
+ * Return: 0 on success, a negative error code otherwise.
+ */
+int snd_soc_dapm_dai_ignore_suspend(struct snd_soc_dai *dai, int stream,
+				    struct snd_soc_dapm_widget_list **changed)
+{
+	struct snd_soc_card *card = dai->component->card;
+	struct snd_soc_dapm_widget_list *list = NULL;
+	struct snd_soc_dapm_widget_list *new;
+	struct snd_soc_dapm_widget *w;
+	int num, i, ret;
+
+	if (!snd_soc_dai_get_widget(dai, stream))
+		return 0;
+
+	ret = snd_soc_dapm_dai_get_connected_widgets(dai, stream, &list, NULL);
+	if (ret < 0)
+		goto out;
+
+	snd_soc_dapm_mutex_lock(card);
+
+	/* room for the DAI widget and for all the connected widgets */
+	num = *changed ? (*changed)->num_widgets : 0;
+	new = krealloc(*changed,
+		       struct_size(new, widgets, num + list->num_widgets + 1),
+		       GFP_KERNEL);
+	if (!new) {
+		ret = -ENOMEM;
+		goto unlock;
+	}
+
+	new->num_widgets = num;
+	*changed = new;
+
+	dapm_dai_ignore_suspend_add(new, snd_soc_dai_get_widget(dai, stream));
+
+	for_each_dapm_widgets(list, i, w) {
+		if (w->is_ep)
+			dapm_dai_ignore_suspend_add(new, w);
+	}
+
+	ret = 0;
+unlock:
+	snd_soc_dapm_mutex_unlock(card);
+out:
+	snd_soc_dapm_dai_free_widgets(&list);
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(snd_soc_dapm_dai_ignore_suspend);
+
+/**
+ * snd_soc_dapm_restore_ignore_suspend - restore the widgets marked to ignore suspend
+ * @card: the sound card of the widgets
+ * @changed: list of the widgets changed by snd_soc_dapm_dai_ignore_suspend()
+ *
+ * Clear the ignore_suspend flag of the widgets in @changed and free the list.
+ * @changed is set to NULL.
+ */
+void snd_soc_dapm_restore_ignore_suspend(struct snd_soc_card *card,
+					 struct snd_soc_dapm_widget_list **changed)
+{
+	struct snd_soc_dapm_widget_list *list = *changed;
+	struct snd_soc_dapm_widget *w;
+	int i;
+
+	if (!list)
+		return;
+
+	snd_soc_dapm_mutex_lock(card);
+
+	for_each_dapm_widgets(list, i, w)
+		w->ignore_suspend = 0;
+
+	snd_soc_dapm_mutex_unlock(card);
+
+	snd_soc_dapm_dai_free_widgets(changed);
+	*changed = NULL;
+}
+EXPORT_SYMBOL_GPL(snd_soc_dapm_restore_ignore_suspend);
+
 /**
  * snd_soc_dapm_pin_has_prefix - check if given pin has a known prefix
  * @card: card to be checked
