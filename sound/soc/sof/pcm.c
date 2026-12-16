@@ -380,6 +380,34 @@ static struct snd_soc_pcm_runtime *sof_pcm_get_kept_rtd(struct snd_sof_pcm *spcm
 	return rtd;
 }
 
+static void sof_pcm_dapm_restore_ignore_suspend(struct snd_sof_dev *sdev)
+{
+	if (sdev->ignore_suspend_widgets)
+		snd_soc_dapm_restore_ignore_suspend(sdev->component->card,
+						    &sdev->ignore_suspend_widgets);
+}
+
+/*
+ * The sound card is moved to D3hot during system suspend and DAPM powers down
+ * all paths unless their endpoints are marked with ignore_suspend.
+ * Mark the DAPM path of the stream to keep it powered.
+ */
+static int sof_pcm_dapm_ignore_suspend(struct snd_sof_dev *sdev,
+				       struct snd_soc_pcm_runtime *rtd, int dir)
+{
+	struct snd_soc_dai *dai;
+	int i, ret;
+
+	for_each_rtd_cpu_dais(rtd, i, dai) {
+		ret = snd_soc_dapm_dai_ignore_suspend(dai, dir,
+						      &sdev->ignore_suspend_widgets);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
 /**
  * sof_pcm_suspend_prepare - select the streams to keep running over suspend
  * @sdev: SOF device
@@ -403,13 +431,23 @@ static struct snd_soc_pcm_runtime *sof_pcm_get_kept_rtd(struct snd_sof_pcm *spcm
  * (by an xrun, for example) during the suspend: the decision is shared by the
  * SOF device and its children (the SoundWire links), which suspend at
  * different times, and they must all follow the same decision.
+ *
+ * The DAPM endpoints of the streams are marked with ignore_suspend to keep
+ * their paths powered. The widgets are restored on the next system suspend,
+ * the flag has no effect while the card is powered.
+ *
+ * If the DAPM path of a stream can not be kept powered, none of the streams are
+ * kept running and all of them are suspended normally.
  */
 void sof_pcm_suspend_prepare(struct snd_sof_dev *sdev)
 {
 	bool s0ix = sdev->system_suspend_target == SOF_SUSPEND_S0IX &&
 		    !sdev->dspless_mode_selected;
 	struct snd_sof_pcm *spcm;
-	int dir;
+	int dir, ret;
+
+	/* restore the DAPM widgets from the previous system suspend */
+	sof_pcm_dapm_restore_ignore_suspend(sdev);
 
 	sdev->streams_kept_on_suspend = false;
 
@@ -427,8 +465,18 @@ void sof_pcm_suspend_prepare(struct snd_sof_dev *sdev)
 			continue;
 
 		for_each_pcm_streams(dir) {
-			if (sof_pcm_stream_is_open(spcm, dir))
-				sof_pcm_stream_set_suspend_ignored(spcm, dir);
+			if (!sof_pcm_stream_is_open(spcm, dir))
+				continue;
+
+			sof_pcm_stream_set_suspend_ignored(spcm, dir);
+
+			ret = sof_pcm_dapm_ignore_suspend(sdev, rtd, dir);
+			if (ret) {
+				spcm_err(spcm, dir,
+					 "failed to keep the DAPM path powered: %d\n",
+					 ret);
+				goto err;
+			}
 		}
 
 		sdev->streams_kept_on_suspend = true;
@@ -439,6 +487,17 @@ void sof_pcm_suspend_prepare(struct snd_sof_dev *sdev)
 		rtd->dai_link->ignore_suspend = 1;
 		spcm->suspend_kept_link = rtd->dai_link;
 	}
+
+	return;
+
+err:
+	list_for_each_entry(spcm, &sdev->pcm_list, list) {
+		for_each_pcm_streams(dir)
+			spcm->stream[dir].suspend_ignored = false;
+	}
+
+	sof_pcm_suspend_complete(sdev);
+	sof_pcm_dapm_restore_ignore_suspend(sdev);
 }
 
 /**
@@ -960,6 +1019,10 @@ pm_error:
 static void sof_pcm_remove(struct snd_soc_component *component)
 {
 	struct snd_sof_dev *sdev = snd_soc_component_get_drvdata(component);
+
+	/* the widgets might be already freed, do not restore them */
+	snd_soc_dapm_dai_free_widgets(&sdev->ignore_suspend_widgets);
+	sdev->ignore_suspend_widgets = NULL;
 
 	/* remove topology */
 	snd_soc_tplg_component_remove(component);
