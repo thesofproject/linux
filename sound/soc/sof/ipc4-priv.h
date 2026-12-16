@@ -80,6 +80,7 @@ struct snd_ipc4_nhlt {
  * @fw_context_save: Firmware supports full context save and restore
  * @libraries_restored: The libraries have been retained during firmware boot
  * @nhlt_list: The NHLT tables from the BIOS and the topology manifest
+ * @max_mbox_size: payload capacity of each IPC mailbox, 0 selects SOF_IPC4_MSG_MAX_SIZE
  *
  * @codec_info: Information about the available codecs in booted firmware. The
  *		data is to be used by the code for compressed support.
@@ -98,6 +99,7 @@ struct sof_ipc4_fw_data {
 	bool fw_context_save;
 	bool libraries_restored;
 	struct list_head nhlt_list;
+	u32 max_mbox_size;
 
 	void *codec_info;
 
