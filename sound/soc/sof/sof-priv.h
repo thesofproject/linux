@@ -655,6 +655,8 @@ struct snd_sof_dev {
 	struct list_head dai_list;
 	struct list_head dai_link_list;
 	struct list_head route_list;
+	/* DAPM widgets marked with ignore_suspend by sof_pcm_suspend_prepare() */
+	struct snd_soc_dapm_widget_list *ignore_suspend_widgets;
 	struct snd_soc_component *component;
 	u32 enabled_cores_mask; /* keep track of enabled cores */
 	bool led_present;
