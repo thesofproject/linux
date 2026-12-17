@@ -204,7 +204,8 @@ struct usb_offload_ua_stream {
  * @node:		link on usb_offload_ua_devs.
  * @chip:		the owning usb-audio chip.
  * @udev:		shortcut to chip->dev.
- * @sb:			xHCI sideband instance for this device.
+ * @sb:			xHCI sideband instance for this device, NULL if
+ *			registering it again after a reset failed.
  * @connected:		true once usb_offload_connect() succeeded.
  * @streams:		the streams currently acquired on the device.
  */
@@ -482,6 +483,51 @@ static int usb_offload_ua_alloc_resource(struct usb_offload_dev *dev,
 }
 
 /*
+ * The sideband is tied to the virt device the device had when the sideband
+ * was registered. The device gets a new one when it is reset and its slot is
+ * reallocated: on a reset-resume after the xHC itself lost its state over the
+ * suspend and was reset, as on the resume from hibernation, or when the slot
+ * is disabled to reset the device on some hosts. The sideband is left behind,
+ * attaching an endpoint to it fails with -ENODEV, and the endpoints the
+ * streams had attached are gone with the old virt device, together with their
+ * resources. Register the sideband again for the device as it is now. A
+ * stream still acquired has nothing left on the sideband to detach, and is
+ * acquired again when its PCM is prepared after the resume. A device which
+ * is going away cannot be registered again. Caller holds usb_offload_ua_lock.
+ */
+static int usb_offload_ua_renew_sideband(struct usb_offload_dev *dev)
+{
+	struct usb_offload_ua_stream *stream;
+	struct usb_interface *audctrl;
+	int ret;
+
+	list_for_each_entry(stream, &dev->streams, node) {
+		stream->data_host_ep = NULL;
+		stream->feedback_host_ep = NULL;
+	}
+
+	xhci_sideband_unregister(dev->sb);
+	dev->sb = NULL;
+
+	audctrl = usb_ifnum_to_if(dev->udev, dev->chip->ctrl_intf->desc.bInterfaceNumber);
+	if (!audctrl)
+		return -ENODEV;
+
+	ret = usb_autopm_get_interface(audctrl);
+	if (ret)
+		return ret;
+
+	dev->sb = xhci_sideband_register(audctrl, XHCI_SIDEBAND_AUDIO, NULL);
+	usb_autopm_put_interface(audctrl);
+	if (!dev->sb)
+		return -ENODEV;
+
+	dev_dbg(&dev->udev->dev, "USB offload: sideband registered again\n");
+
+	return 0;
+}
+
+/*
  * Reserve a sideband resource for @host_ep, attach the endpoint to it and read
  * back what the xHC knows about it. Undone by usb_offload_ua_unclaim_ep().
  * Caller holds usb_offload_ua_lock.
@@ -491,8 +537,10 @@ static int usb_offload_ua_claim_ep(struct usb_offload_dev *dev,
 				   bool feedback, int *res_id,
 				   struct xhci_sideband_ep_properties *prop)
 {
+	bool renewed = false;
 	int ret;
 
+again:
 	ret = usb_offload_ua_alloc_resource(dev, host_ep, direction, feedback);
 	if (ret < 0)
 		return ret;
@@ -502,6 +550,13 @@ static int usb_offload_ua_claim_ep(struct usb_offload_dev *dev,
 	ret = xhci_sideband_add_endpoint(dev->sb, host_ep);
 	if (ret) {
 		xhci_sideband_free_resource_id(dev->sb, *res_id);
+		/* the sideband lost the virt device it was registered on */
+		if (ret == -ENODEV && !renewed) {
+			renewed = true;
+			ret = usb_offload_ua_renew_sideband(dev);
+			if (!ret)
+				goto again;
+		}
 		return ret;
 	}
 
@@ -631,6 +686,13 @@ int usb_offload_acquire_stream(struct usb_offload_ctx *ctx,
 	dev = usb_offload_ua_find_udev(udev);
 	if (!dev || !dev->connected)
 		return -ENODEV;
+
+	/* one that could not be registered again after a reset is retried */
+	if (!dev->sb) {
+		ret = usb_offload_ua_renew_sideband(dev);
+		if (ret)
+			return ret;
+	}
 
 	/* the container the device has, not necessarily the one the host asked for */
 	dev_params = *params;
@@ -882,15 +944,14 @@ int usb_offload_restart_stream(struct usb_offload_ctx *ctx,
 	guard(mutex)(&usb_offload_ua_lock);
 
 	stream = usb_offload_ua_get_stream(ctx, udev, direction, pcm_index, &dev);
-	if (!stream)
+	/* one which lost its endpoints on a reset has to be acquired again */
+	if (!stream || !stream->data_host_ep)
 		return -ENODEV;
 
-	if (stream->data_host_ep) {
-		ret = xhci_sideband_start_endpoint(dev->sb, stream->data_host_ep);
-		if (ret) {
-			dev_dbg(&udev->dev, "USB offload: start ep: %d\n", ret);
-			return ret;
-		}
+	ret = xhci_sideband_start_endpoint(dev->sb, stream->data_host_ep);
+	if (ret) {
+		dev_dbg(&udev->dev, "USB offload: start ep: %d\n", ret);
+		return ret;
 	}
 
 	if (stream->feedback_host_ep) {
