@@ -880,7 +880,8 @@ static int sof_ipc4_pcm_dai_link_fixup(struct snd_soc_pcm_runtime *rtd,
 		break;
 	}
 
-	if (ipc4_copier->dai_type == SOF_DAI_INTEL_SSP)
+	if (ipc4_copier->dai_type == SOF_DAI_INTEL_SSP ||
+	    ipc4_copier->dai_type == SOF_DAI_IMX_SAI)
 		return ipc4_ssp_dai_config_pcm_params_match(sdev,
 							    (char *)rtd->dai_link->name,
 							    params);
