@@ -612,6 +612,9 @@ static int imx_ipc4_load_fw_to_dsp(struct snd_sof_dev *sdev)
 				return -EINVAL;
 			}
 
+			if (remaining < block->size)
+				return -EINVAL;
+
 			ret = snd_sof_dsp_block_write(sdev, block->type, offset,
 						      (void *)(block + 1),
 						      block->size);
@@ -622,8 +625,6 @@ static int imx_ipc4_load_fw_to_dsp(struct snd_sof_dev *sdev)
 				return ret;
 			}
 
-			if (remaining < block->size)
-				return -EINVAL;
 			remaining -= block->size;
 
 			block = (const struct snd_sof_blk_hdr *)
