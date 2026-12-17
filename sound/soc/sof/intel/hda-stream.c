@@ -140,13 +140,21 @@ int hda_dsp_stream_setup_bdl(struct snd_sof_dev *sdev,
 		 * split into two 'periods', otherwise the transfer will be
 		 * split to multiple BDLE for each chunk in hda_setup_bdle()
 		 *
-		 * Note: period_bytes == 0 can only happen for firmware or
-		 * library loading. The data size is 4K aligned, which ensures
-		 * that the second chunk's start address will be 128-byte
-		 * aligned.
+		 * The start address of each BDLE buffer must be 128-byte
+		 * aligned. Firmware and library sizes are 4K aligned, but the
+		 * SoundWire BPT/BRA buffer sizes depend on the number of BRA
+		 * frames, so the midpoint can be unaligned. Round the first
+		 * period up to 128 bytes; the remainder becomes the second
+		 * BDLE.
 		 */
-		if (chunk_size == hstream->bufsize)
-			period_bytes /= 2;
+		if (chunk_size == hstream->bufsize) {
+			unsigned int half = ALIGN(period_bytes / 2, 128);
+
+			if (half < period_bytes)
+				period_bytes = half;
+			else
+				period_bytes /= 2;
+		}
 	}
 
 	periods = hstream->bufsize / period_bytes;
