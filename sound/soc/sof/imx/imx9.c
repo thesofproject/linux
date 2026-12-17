@@ -21,6 +21,8 @@ static int imx95_ops_init(struct snd_sof_dev *sdev)
 	/* first copy from template */
 	memcpy(&sof_imx9_ops, &sof_imx_ops, sizeof(sof_imx_ops));
 
+	sof_imx9_ops.ipc4_max_payload_size = 0x1000 - IMX_IPC4_HDR_SIZE;
+
 	/* ... and finally set DAI driver */
 	sof_imx9_ops.drv = get_chip_info(sdev)->drv;
 	sof_imx9_ops.num_drv = get_chip_info(sdev)->num_drv;
