@@ -17,6 +17,7 @@
 #include "helper.h"
 #include "pcm.h"
 #include "implicit.h"
+#include "endpoint.h"
 
 enum {
 	IMPLICIT_FB_NONE,
@@ -452,6 +453,20 @@ find_matching_substream(struct snd_usb_audio *chip, int stream, int ep_num,
 }
 
 /*
+ * The bits of an S32_LE sample @fp uses, of which a stream opened on its own
+ * goes for the highest, see hw_rule_subformat(). Other formats have only the
+ * one.
+ */
+static unsigned int sync_format_s32_bits(const struct audioformat *fp,
+					 snd_pcm_format_t pcm_format)
+{
+	if (pcm_format != SNDRV_PCM_FORMAT_S32_LE)
+		return 0;
+
+	return snd_usb_audioformat_msbits(fp) ?: 32;
+}
+
+/*
  * Return the audioformat that is suitable for the implicit fb
  */
 const struct audioformat *
@@ -459,10 +474,13 @@ snd_usb_find_implicit_fb_sync_format(struct snd_usb_audio *chip,
 				     const struct audioformat *target,
 				     const struct snd_pcm_hw_params *params,
 				     int stream,
+				     const struct snd_usb_endpoint *own_ep,
 				     bool *fixed_rate)
 {
 	struct snd_usb_substream *subs;
-	const struct audioformat *fp, *sync_fmt = NULL;
+	const struct audioformat *fp, *sync_fmt = NULL, *cur_fmt = NULL;
+	const struct snd_usb_endpoint *ep;
+	snd_pcm_format_t pcm_format = params_format(params);
 	int score, high_score;
 
 	/* Use the original audioformat as fallback for the shared altset */
@@ -475,13 +493,33 @@ snd_usb_find_implicit_fb_sync_format(struct snd_usb_audio *chip,
 	if (!subs)
 		goto end;
 
+	/*
+	 * A stream of the other direction already running the endpoint has
+	 * it at its own audio format, the only one it can be opened at, see
+	 * endpoint_compatible(). @own_ep is the sync endpoint the stream
+	 * looking for the format still has open itself, if any.
+	 */
+	ep = snd_usb_get_endpoint(chip, target->sync_ep);
+	if (ep && ep->cur_audiofmt && (ep != own_ep || ep->opened > 1))
+		cur_fmt = ep->cur_audiofmt;
+
 	high_score = 0;
 	list_for_each_entry(fp, &subs->fmt_list, list) {
 		score = match_endpoint_audioformats(subs, fp,
 						    params_rate(params),
 						    params_channels(params),
-						    params_format(params));
-		if (score > high_score) {
+						    pcm_format);
+		if (!score)
+			continue;
+		if (fp == cur_fmt) {
+			sync_fmt = fp;
+			break;
+		}
+		/* as the other stream would pick, opened after this one */
+		if (score > high_score ||
+		    (score == high_score &&
+		     sync_format_s32_bits(fp, pcm_format) >
+		     sync_format_s32_bits(sync_fmt, pcm_format))) {
 			sync_fmt = fp;
 			high_score = score;
 		}

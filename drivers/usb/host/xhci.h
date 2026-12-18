@@ -532,6 +532,35 @@ struct xhci_input_control_ctx {
 #define	EP_IS_DROPPED(ctrl_ctx, i)       \
 	(le32_to_cpu(ctrl_ctx->drop_flags) & (1 << (i + 1)))
 
+/*
+ * Extended Property context structures, used with Get Extended Property
+ * commands. See:
+ * 7.9.1.1 Get Extended Property: Get Supported Resources Command
+ * 7.9.1.2 Get Extended Property: Get Endpoint Properties Command
+ */
+struct xhci_extprop_res_ctx {
+	__le32	res_prop;
+	__le32	rsvdz[3];
+};
+
+static_assert(sizeof(struct xhci_extprop_res_ctx) == 16);
+
+/* xhci_extprop_res_ctx res_prop fields */
+#define XHCI_EXTPROP_RES_COUNT(ctx)	le32_get_bits((ctx)->res_prop, GENMASK(7, 0))
+
+struct xhci_extprop_ep_ctx {
+	__le32	ep_prop;
+	__le32	rsvdz[3];
+};
+
+static_assert(sizeof(struct xhci_extprop_ep_ctx) == 16);
+
+/* xhci_extprop_ep_ctx ep_prop fields */
+#define XHCI_EXTPROP_EP_RH_PORT(ctx)	le32_get_bits((ctx)->ep_prop, GENMASK(7, 0))
+#define XHCI_EXTPROP_EP_RES_ID(ctx)	le32_get_bits((ctx)->ep_prop, GENMASK(15, 8))
+#define XHCI_EXTPROP_EP_PORT_SPEED(ctx)	le32_get_bits((ctx)->ep_prop, GENMASK(19, 16))
+#define XHCI_EXTPROP_EP_TT(ctx)		le32_get_bits((ctx)->ep_prop, BIT(20))
+
 /* Represents everything that is needed to issue a command on the command ring.
  * It's useful to pre-allocate these for commands that cannot fail due to
  * out-of-memory errors, like freeing streams.
@@ -1022,6 +1051,23 @@ enum xhci_setup_dev {
 #define STREAM_ID_FOR_TRB(p)		((((p)) & 0xffff) << 16)
 #define SCT_FOR_TRB(p)			(((p) & 0x7) << 1)
 
+/* Get/Set Extended Property command TRB fields */
+#define TRB_PROP_ECI			GENMASK(15, 0)
+#define TRB_PROP_ECPARAM		GENMASK(23, 16)
+
+#define TRB_PROP_SUBTYPE		GENMASK(18, 16)
+#define TRB_PROP_EP_ID			GENMASK(23, 19)
+
+#define PROP_ECI_ALL			0	/* use extended capability 0 to list capabilities */
+#define PROP_ECI_AUDIO			BIT(0)	/* Audio sideband extended capability identifier */
+
+/* Get Extended Property command subtypes */
+#define PROP_SUBTYPE_GET_RES		1	/* Get supported resources */
+#define PROP_SUBTYPE_GET_EP_PROP	2	/* Get endpoint properties */
+
+/* Set Extended Property command subtypes */
+#define PROP_SUBTYPE_SET_RES		1	/* Set resource assignment */
+
 /* Link TRB specific fields */
 #define TRB_TC			BIT(1)
 
@@ -1148,7 +1194,11 @@ union xhci_trb {
 #define TRB_FORCE_HEADER	22
 /* No-op Command - not for transfer rings */
 #define TRB_CMD_NOOP		23
-/* TRB IDs 24-31 reserved */
+/* Get Extended Property Command (opt) */
+#define TRB_GET_EXT_PROP	24
+/* Set Extended Property Command (opt) */
+#define TRB_SET_EXT_PROP	25
+/* TRB IDs 26-31 reserved */
 /* Event TRBS */
 /* Transfer Event */
 #define TRB_TRANSFER		32
@@ -1504,6 +1554,11 @@ struct xhci_hub {
 	u8			min_rev;
 };
 
+struct xhci_sideband_res_ids {
+	struct xarray	xa;
+	struct xa_limit	lim;
+};
+
 /* There is one xhci_hcd structure per controller */
 struct xhci_hcd {
 	struct usb_hcd *main_hcd;
@@ -1677,7 +1732,8 @@ struct xhci_hcd {
 	struct dentry		*debugfs_root;
 	struct dentry		*debugfs_slots;
 	struct list_head	regset_list;
-
+	/* Sideband controlled endpoint resource ids, xhci 7.9.2.1 */
+	struct xhci_sideband_res_ids	sideband_res_ids;
 	void			*dbc;
 	/* platform-specific data -- must come last */
 	unsigned long		priv[] __aligned(sizeof(s64));
@@ -1952,6 +2008,11 @@ int xhci_queue_reset_ep(struct xhci_hcd *xhci, struct xhci_command *cmd,
 		enum xhci_ep_reset_type reset_type);
 int xhci_queue_reset_device(struct xhci_hcd *xhci, struct xhci_command *cmd,
 		u32 slot_id);
+int xhci_queue_get_ext_property(struct xhci_hcd *xhci, struct xhci_command *cmd,
+		u32 slot_id, u32 ep_id, u32 eci, u32 subtype);
+int xhci_queue_set_ext_property(struct xhci_hcd *xhci, struct xhci_command *cmd,
+		u32 slot_id, u32 ep_id, u32 eci, u32 subtype, u32 param);
+int xhci_enum_ext_properties(struct xhci_hcd *xhci, u32 *prop);
 void xhci_handle_command_timeout(struct work_struct *work);
 
 void xhci_ring_ep_doorbell(struct xhci_hcd *xhci, unsigned int slot_id,
@@ -1963,8 +2024,6 @@ void xhci_cleanup_command_queue(struct xhci_hcd *xhci);
 void inc_deq(struct xhci_hcd *xhci, struct xhci_ring *ring);
 unsigned int count_trbs(u64 addr, u64 len);
 unsigned int xhci_num_trbs_free(struct xhci_ring *ring);
-int xhci_stop_endpoint_sync(struct xhci_hcd *xhci, struct xhci_virt_ep *ep,
-			    int suspend, gfp_t gfp_flags);
 void xhci_process_cancelled_tds(struct xhci_hcd *xhci, struct xhci_virt_ep *ep);
 void xhci_update_erst_dequeue(struct xhci_hcd *xhci,
 			      struct xhci_interrupter *ir,
