@@ -147,6 +147,11 @@ static const struct sof_topology_token ipc4_audio_fmt_num_tokens[] = {
 		offsetof(struct sof_ipc4_available_audio_format, num_output_formats)},
 };
 
+static const struct sof_topology_token sai_tokens[] = {
+	{SOF_TKN_IMX_SAI_MCLK_ID, SND_SOC_TPLG_TUPLE_TYPE_SHORT, get_token_u16,
+		offsetof(struct sof_ipc_dai_sai_params, mclk_id)},
+};
+
 static const struct sof_topology_token dai_tokens[] = {
 	{SOF_TKN_DAI_TYPE, SND_SOC_TPLG_TUPLE_TYPE_STRING, get_token_dai_type,
 		offsetof(struct sof_ipc4_copier, dai_type)},
@@ -196,6 +201,7 @@ static const struct sof_topology_token asrc_tokens[] = {
 
 static const struct sof_token_info ipc4_token_list[SOF_TOKEN_COUNT] = {
 	[SOF_DAI_TOKENS] = {"DAI tokens", dai_tokens, ARRAY_SIZE(dai_tokens)},
+	[SOF_SAI_TOKENS] = {"SAI tokens", sai_tokens, ARRAY_SIZE(sai_tokens)},
 	[SOF_PIPELINE_TOKENS] = {"Pipeline tokens", pipeline_tokens, ARRAY_SIZE(pipeline_tokens)},
 	[SOF_SCHED_TOKENS] = {"Scheduler tokens", ipc4_sched_tokens,
 		ARRAY_SIZE(ipc4_sched_tokens)},
@@ -748,10 +754,21 @@ static int sof_ipc4_widget_setup_pcm(struct snd_sof_widget *swidget)
 		ipc4_copier->data.copier_feature_mask |= BIT(SOF_IPC4_COPIER_FAST_MODE);
 
 skip_gtw_cfg:
-	ipc4_copier->gtw_attr = kzalloc_obj(*ipc4_copier->gtw_attr);
-	if (!ipc4_copier->gtw_attr) {
-		ret = -ENOMEM;
-		goto free_available_fmt;
+	if (WIDGET_IS_AIF(swidget->id)) {
+		struct sof_ipc4_imx_host_config_blob *blob;
+
+		blob = kzalloc_obj(*blob);
+		if (!blob) {
+			ret = -ENOMEM;
+			goto free_available_fmt;
+		}
+		ipc4_copier->gtw_attr = &blob->gw_attr;
+	} else {
+		ipc4_copier->gtw_attr = kzalloc_obj(*ipc4_copier->gtw_attr);
+		if (!ipc4_copier->gtw_attr) {
+			ret = -ENOMEM;
+			goto free_available_fmt;
+		}
 	}
 
 	ipc4_copier->copier_config = (uint32_t *)ipc4_copier->gtw_attr;
@@ -925,6 +942,25 @@ static int sof_ipc4_widget_setup_comp_dai(struct snd_sof_widget *swidget)
 		ipc4_copier->data.gtw_cfg.node_id |=
 			SOF_IPC4_NODE_INDEX_INTEL_DMIC(ipc4_copier->dai_index);
 		break;
+	case SOF_DAI_IMX_SAI: {
+		struct sof_ipc4_imx_dai_config_blob *blob;
+
+		ipc4_copier->data.gtw_cfg.node_id |=
+			SOF_IPC4_NODE_INDEX(ipc4_copier->dai_index);
+
+		blob = kzalloc_obj(*blob);
+		if (!blob) {
+			ret = -ENOMEM;
+			goto free_available_fmt;
+		}
+		blob->tlv_type = SOF_IPC4_GTW_IMX_DAI_CONFIG_ID;
+		blob->tlv_length = sizeof(blob->dai_config);
+
+		ipc4_copier->gtw_attr = &blob->gw_attr;
+		ipc4_copier->copier_config = (uint32_t *)blob;
+		ipc4_copier->data.gtw_cfg.config_length = sizeof(*blob) >> 2;
+		break;
+	}
 	default:
 		ipc4_copier->gtw_attr = kzalloc_obj(*ipc4_copier->gtw_attr);
 		if (!ipc4_copier->gtw_attr) {
@@ -2078,6 +2114,77 @@ sof_ipc4_adjust_params_to_dai_format(struct snd_sof_dev *sdev,
 	return 0;
 }
 
+static int sof_ipc4_imx_dai_config(struct snd_sof_dev *sdev, struct snd_sof_dai *dai,
+				   struct sof_ipc4_copier *ipc4_copier)
+{
+	struct sof_ipc4_imx_dai_config_blob *blob = (void *)ipc4_copier->copier_config;
+	struct snd_soc_tplg_hw_config *hw_config = NULL;
+	struct sof_ipc_dai_config *cfg = &blob->dai_config;
+	struct snd_sof_dai_link *slink;
+	bool found = false;
+	int i, ret;
+
+	list_for_each_entry(slink, &sdev->dai_link_list, list) {
+		if (!strcmp(slink->link->name, dai->name)) {
+			found = true;
+			break;
+		}
+	}
+	if (!found) {
+		dev_err(sdev->dev, "no DAI link found for DAI %s\n", dai->name);
+		return -EINVAL;
+	}
+
+	found = false;
+	for (i = 0; i < slink->num_hw_configs; i++) {
+		if (dai->current_config == le32_to_cpu(slink->hw_configs[i].id)) {
+			hw_config = &slink->hw_configs[i];
+			found = true;
+			break;
+		}
+	}
+	if (!found) {
+		dev_err(sdev->dev, "no matching hw_config for DAI %s\n", dai->name);
+		return -EINVAL;
+	}
+
+	memset(cfg, 0, sizeof(*cfg));
+	cfg->type = SOF_DAI_IMX_SAI;
+	cfg->dai_index = ipc4_copier->dai_index;
+
+	cfg->format = le32_to_cpu(hw_config->fmt) & SOF_DAI_FMT_FORMAT_MASK;
+
+	if (hw_config->bclk_provider == SND_SOC_TPLG_BCLK_CP)
+		cfg->format |= (hw_config->fsync_provider == SND_SOC_TPLG_FSYNC_CP) ?
+			SOF_DAI_FMT_CBP_CFP : SOF_DAI_FMT_CBP_CFC;
+	else
+		cfg->format |= (hw_config->fsync_provider == SND_SOC_TPLG_FSYNC_CP) ?
+			SOF_DAI_FMT_CBC_CFP : SOF_DAI_FMT_CBC_CFC;
+
+	if (hw_config->invert_bclk)
+		cfg->format |= hw_config->invert_fsync ?
+			SOF_DAI_FMT_IB_IF : SOF_DAI_FMT_IB_NF;
+	else
+		cfg->format |= hw_config->invert_fsync ?
+			SOF_DAI_FMT_NB_IF : SOF_DAI_FMT_NB_NF;
+
+	ret = sof_update_ipc_object(sdev->component, &cfg->sai, SOF_SAI_TOKENS, slink->tuples,
+				    slink->num_tuples, sizeof(*cfg), 1);
+	if (ret < 0)
+		return ret;
+
+	cfg->sai.mclk_rate = le32_to_cpu(hw_config->mclk_rate);
+	cfg->sai.bclk_rate = le32_to_cpu(hw_config->bclk_rate);
+	cfg->sai.fsync_rate = le32_to_cpu(hw_config->fsync_rate);
+	cfg->sai.mclk_direction = hw_config->mclk_direction;
+	cfg->sai.tdm_slots = le32_to_cpu(hw_config->tdm_slots);
+	cfg->sai.tdm_slot_width = le32_to_cpu(hw_config->tdm_slot_width);
+	cfg->sai.tx_slots = le32_to_cpu(hw_config->tx_slots);
+	cfg->sai.rx_slots = le32_to_cpu(hw_config->rx_slots);
+
+	return 0;
+}
+
 static int
 sof_ipc4_prepare_dai_copier(struct snd_sof_dev *sdev, struct snd_sof_dai *dai,
 			    struct snd_pcm_hw_params *params, int dir)
@@ -2121,11 +2228,19 @@ sof_ipc4_prepare_dai_copier(struct snd_sof_dev *sdev, struct snd_sof_dai *dai,
 					     ipc4_copier->dai_type, dir,
 					     &ipc4_copier->copier_config,
 					     &copier_data->gtw_cfg.config_length);
-	/* Update the params to reflect the changes made in this function */
-	if (!ret)
-		*params = dai_params;
+	if (ret)
+		return ret;
 
-	return ret;
+	if (ipc4_copier->dai_type == SOF_DAI_IMX_SAI) {
+		ret = sof_ipc4_imx_dai_config(sdev, dai, ipc4_copier);
+		if (ret)
+			return ret;
+	}
+
+	/* Update the params to reflect the changes made in this function */
+	*params = dai_params;
+
+	return 0;
 }
 
 static void sof_ipc4_host_config(struct snd_sof_dev *sdev, struct snd_sof_widget *swidget,
@@ -2302,6 +2417,21 @@ _sof_ipc4_prepare_copier_module(struct snd_sof_widget *swidget,
 
 		/* set gateway attributes */
 		gtw_attr->lp_buffer_alloc = pipeline->lp_mode;
+
+		if (platform_params->use_phy_address) {
+			struct sof_ipc4_imx_host_config_blob *blob =
+				container_of(gtw_attr, struct sof_ipc4_imx_host_config_blob,
+					     gw_attr);
+
+			blob->tlv_type = SOF_IPC4_GTW_IMX_HOST_CONFIG_ID;
+			blob->tlv_length = sizeof(blob->phy_addr) +
+					   sizeof(blob->dma_buffer_size) +
+					   sizeof(blob->host_period_bytes);
+			blob->phy_addr = platform_params->phy_addr;
+			blob->dma_buffer_size = params_buffer_bytes(fe_params);
+			blob->host_period_bytes = params_period_bytes(fe_params);
+			copier_data->gtw_cfg.config_length = sizeof(*blob) >> 2;
+		}
 		break;
 	}
 	case snd_soc_dapm_dai_in:
@@ -4136,7 +4266,7 @@ static int sof_ipc4_dai_config(struct snd_sof_dev *sdev, struct snd_sof_widget *
 		break;
 	case SOF_DAI_INTEL_DMIC:
 	case SOF_DAI_INTEL_SSP:
-		/* nothing to do for SSP/DMIC */
+	case SOF_DAI_IMX_SAI:
 		break;
 	default:
 		dev_err(sdev->dev, "%s: unsupported dai type %d\n", __func__,
