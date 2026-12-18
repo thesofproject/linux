@@ -894,18 +894,17 @@ bool snd_sof_dsp_only_d0i3_compatible_stream_active(struct snd_sof_dev *sdev)
 }
 EXPORT_SYMBOL(snd_sof_dsp_only_d0i3_compatible_stream_active);
 
+/*
+ * Return true if streams are kept running during the current system suspend,
+ * in which case the DSP must stay in D0. The decision is made once, in
+ * sof_pcm_suspend_prepare(), and it is valid until sof_pcm_suspend_complete()
+ * even if a kept stream is stopped in the meantime.
+ */
 bool snd_sof_stream_suspend_ignored(struct snd_sof_dev *sdev)
 {
-	struct snd_sof_pcm *spcm;
-
-	list_for_each_entry(spcm, &sdev->pcm_list, list) {
-		if (spcm->stream[SNDRV_PCM_STREAM_PLAYBACK].suspend_ignored ||
-		    spcm->stream[SNDRV_PCM_STREAM_CAPTURE].suspend_ignored)
-			return true;
-	}
-
-	return false;
+	return sdev->streams_kept_on_suspend;
 }
+EXPORT_SYMBOL(snd_sof_stream_suspend_ignored);
 
 /*
  * Generic object lookup APIs.

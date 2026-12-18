@@ -100,9 +100,22 @@ static int sdw_params_free(struct device *dev, struct sdw_intel_stream_free_data
 	return 0;
 }
 
+/*
+ * The DSP is kept in D0i3 and the controller stays powered during the
+ * system suspend if streams are kept running.
+ */
+static bool sdw_keep_bus_active(struct device *dev)
+{
+	struct snd_sof_dev *sdev = dev_get_drvdata(dev);
+
+	return sdev->system_suspend_target == SOF_SUSPEND_S0IX &&
+	       snd_sof_stream_suspend_ignored(sdev);
+}
+
 struct sdw_intel_ops sdw_callback = {
 	.params_stream = sdw_params_stream,
 	.free_stream = sdw_params_free,
+	.keep_bus_active = sdw_keep_bus_active,
 };
 
 static int sdw_ace2x_params_stream(struct device *dev,
@@ -132,6 +145,7 @@ static struct sdw_intel_ops sdw_ace2x_callback = {
 	.params_stream = sdw_ace2x_params_stream,
 	.free_stream = sdw_ace2x_free_stream,
 	.trigger = sdw_ace2x_trigger,
+	.keep_bus_active = sdw_keep_bus_active,
 };
 
 static int hda_sdw_acpi_scan(struct snd_sof_dev *sdev)

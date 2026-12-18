@@ -687,6 +687,10 @@ int snd_soc_dapm_sync_unlocked(struct snd_soc_dapm_context *dapm);
 int snd_soc_dapm_force_enable_pin(struct snd_soc_dapm_context *dapm, const char *pin);
 int snd_soc_dapm_force_enable_pin_unlocked(struct snd_soc_dapm_context *dapm, const char *pin);
 int snd_soc_dapm_ignore_suspend(struct snd_soc_dapm_context *dapm, const char *pin);
+int snd_soc_dapm_dai_ignore_suspend(struct snd_soc_dai *dai, int stream,
+				    struct snd_soc_dapm_widget_list **changed);
+void snd_soc_dapm_restore_ignore_suspend(struct snd_soc_card *card,
+					 struct snd_soc_dapm_widget_list **changed);
 bool snd_soc_dapm_pin_has_prefix(struct snd_soc_card *card, const char *pin);
 void snd_soc_dapm_mark_endpoints_dirty(struct snd_soc_card *card);
 

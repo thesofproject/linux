@@ -269,8 +269,20 @@ int sof_pcm_free_all_streams(struct snd_sof_dev *sdev)
 		for_each_pcm_streams(dir) {
 			substream = spcm->stream[dir].substream;
 
-			if (!substream || !substream->runtime ||
-			    spcm->stream[dir].suspend_ignored)
+			if (!substream || !substream->runtime)
+				continue;
+
+			/*
+			 * Skip the streams kept running during S0ix. Their PCM
+			 * is not suspended by the card (ignore_suspend is set
+			 * for the FE dai_link), the stream can be stopped (by
+			 * an xrun, for example) concurrently with this loop.
+			 * The flag of the dai_link does not change during the
+			 * system suspend, unlike the suspend_ignored flag of
+			 * the stream, which is cleared on stop.
+			 */
+			if (sdev->streams_kept_on_suspend &&
+			    snd_soc_substream_to_rtd(substream)->dai_link->ignore_suspend)
 				continue;
 
 			if (spcm->stream[dir].list) {
@@ -283,6 +295,232 @@ int sof_pcm_free_all_streams(struct snd_sof_dev *sdev)
 	}
 
 	return 0;
+}
+
+/*
+ * Check if the stream can be kept running with the DSP in D0i3 during S0ix.
+ *
+ * Only Wake-on-Voice (WoV) streams can be kept running. A WoV stream is:
+ * a capture stream,
+ * the CAPTURE_COMPATIBLE_D0I3 is set for the PCM,
+ * it is not a Deep Buffer stream.
+ *
+ * Historically the CAPTURE_COMPATIBLE_D0I3 token was added to mark the WoV
+ * stream with IPC3. With IPC4 the COMPATIBLE_D0I3 tokens are also used to mark
+ * the Deep Buffer streams, which can not be kept running.
+ */
+static bool sof_pcm_stream_can_ignore_suspend(struct snd_sof_pcm *spcm, int dir)
+{
+	return dir == SNDRV_PCM_STREAM_CAPTURE &&
+	       spcm->stream[dir].d0i3_compatible &&
+	       spcm->stream[dir].dsp_max_burst_size_in_ms <= 1;
+}
+
+static bool sof_pcm_stream_is_running(struct snd_pcm_substream *substream)
+{
+	bool running;
+
+	snd_pcm_stream_lock_irq(substream);
+	running = substream->runtime->state == SNDRV_PCM_STATE_RUNNING;
+	snd_pcm_stream_unlock_irq(substream);
+
+	return running;
+}
+
+static bool sof_pcm_stream_is_open(struct snd_sof_pcm *spcm, int dir)
+{
+	struct snd_pcm_substream *substream = spcm->stream[dir].substream;
+
+	return substream && substream->runtime;
+}
+
+/*
+ * Mark the stream as kept running if it is still running. The stream lock
+ * serializes this with the STOP trigger (by an xrun, for example), which
+ * clears the flag: it must not be set again on a stopped stream.
+ */
+static void sof_pcm_stream_set_suspend_ignored(struct snd_sof_pcm *spcm, int dir)
+{
+	struct snd_pcm_substream *substream = spcm->stream[dir].substream;
+
+	snd_pcm_stream_lock_irq(substream);
+	if (substream->runtime->state == SNDRV_PCM_STATE_RUNNING)
+		spcm->stream[dir].suspend_ignored = true;
+	snd_pcm_stream_unlock_irq(substream);
+}
+
+/*
+ * Return the FE rtd of the PCM if it can be kept running during S0ix, NULL
+ * otherwise.
+ *
+ * The ignore_suspend flag is per dai_link: it skips the suspend of both
+ * directions of the PCM. The PCM can only be kept running if it has an open
+ * stream and all of its open streams are running and can be kept running.
+ *
+ * Both directions of a PCM belong to the same FE rtd.
+ */
+static struct snd_soc_pcm_runtime *sof_pcm_get_kept_rtd(struct snd_sof_pcm *spcm)
+{
+	struct snd_soc_pcm_runtime *rtd = NULL;
+	int dir;
+
+	for_each_pcm_streams(dir) {
+		struct snd_pcm_substream *substream = spcm->stream[dir].substream;
+
+		if (!sof_pcm_stream_is_open(spcm, dir))
+			continue;
+
+		if (!sof_pcm_stream_is_running(substream) ||
+		    !sof_pcm_stream_can_ignore_suspend(spcm, dir))
+			return NULL;
+
+		rtd = snd_soc_substream_to_rtd(substream);
+	}
+
+	return rtd;
+}
+
+static void sof_pcm_dapm_restore_ignore_suspend(struct snd_sof_dev *sdev)
+{
+	if (sdev->ignore_suspend_widgets)
+		snd_soc_dapm_restore_ignore_suspend(sdev->component->card,
+						    &sdev->ignore_suspend_widgets);
+}
+
+/*
+ * The sound card is moved to D3hot during system suspend and DAPM powers down
+ * all paths unless their endpoints are marked with ignore_suspend.
+ * Mark the DAPM path of the stream to keep it powered.
+ */
+static int sof_pcm_dapm_ignore_suspend(struct snd_sof_dev *sdev,
+				       struct snd_soc_pcm_runtime *rtd, int dir)
+{
+	struct snd_soc_dai *dai;
+	int i, ret;
+
+	for_each_rtd_cpu_dais(rtd, i, dai) {
+		ret = snd_soc_dapm_dai_ignore_suspend(dai, dir,
+						      &sdev->ignore_suspend_widgets);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
+/**
+ * sof_pcm_suspend_prepare - select the streams to keep running over suspend
+ * @sdev: SOF device
+ *
+ * Called from the PM prepare callback, before the sound card is suspended.
+ *
+ * When the system is entering S0ix, the running streams which can work with
+ * the DSP in D0i3 are kept running. The ignore_suspend flag is set for their
+ * FE dai_link, which makes ASoC to skip the suspend of the PCM: there is no
+ * SUSPEND trigger for the FE and the BEs and the stream stays in RUNNING
+ * state. Userspace does not need to resume or restart the stream and a stop
+ * or close after the system resume is handled as a normal STOP.
+ *
+ * The suspend_ignored flag of these streams is used by the IPC3 keyword detect
+ * widget events. The flag is cleared when the stream is stopped or paused or
+ * on the next system suspend. The PM code does not free the streams of the FE
+ * dai_links with ignore_suspend set while the DSP stays in D0.
+ *
+ * The streams_kept_on_suspend flag tells the PM code that the DSP must stay in
+ * D0 for this suspend cycle. It is not cleared when a kept stream is stopped
+ * (by an xrun, for example) during the suspend: the decision is shared by the
+ * SOF device and its children (the SoundWire links), which suspend at
+ * different times, and they must all follow the same decision.
+ *
+ * The DAPM endpoints of the streams are marked with ignore_suspend to keep
+ * their paths powered. The widgets are restored on the next system suspend,
+ * the flag has no effect while the card is powered.
+ *
+ * If the DAPM path of a stream can not be kept powered, none of the streams are
+ * kept running and all of them are suspended normally.
+ */
+void sof_pcm_suspend_prepare(struct snd_sof_dev *sdev)
+{
+	bool s0ix = sdev->system_suspend_target == SOF_SUSPEND_S0IX &&
+		    !sdev->dspless_mode_selected;
+	struct snd_sof_pcm *spcm;
+	int dir, ret;
+
+	/* restore the DAPM widgets from the previous system suspend */
+	sof_pcm_dapm_restore_ignore_suspend(sdev);
+
+	sdev->streams_kept_on_suspend = false;
+
+	list_for_each_entry(spcm, &sdev->pcm_list, list) {
+		struct snd_soc_pcm_runtime *rtd;
+
+		for_each_pcm_streams(dir)
+			spcm->stream[dir].suspend_ignored = false;
+
+		if (!s0ix)
+			continue;
+
+		rtd = sof_pcm_get_kept_rtd(spcm);
+		if (!rtd)
+			continue;
+
+		for_each_pcm_streams(dir) {
+			if (!sof_pcm_stream_is_open(spcm, dir))
+				continue;
+
+			sof_pcm_stream_set_suspend_ignored(spcm, dir);
+
+			ret = sof_pcm_dapm_ignore_suspend(sdev, rtd, dir);
+			if (ret) {
+				spcm_err(spcm, dir,
+					 "failed to keep the DAPM path powered: %d\n",
+					 ret);
+				goto err;
+			}
+		}
+
+		sdev->streams_kept_on_suspend = true;
+
+		if (rtd->dai_link->ignore_suspend)
+			continue;
+
+		rtd->dai_link->ignore_suspend = 1;
+		spcm->suspend_kept_link = rtd->dai_link;
+	}
+
+	return;
+
+err:
+	list_for_each_entry(spcm, &sdev->pcm_list, list) {
+		for_each_pcm_streams(dir)
+			spcm->stream[dir].suspend_ignored = false;
+	}
+
+	sof_pcm_suspend_complete(sdev);
+	sof_pcm_dapm_restore_ignore_suspend(sdev);
+}
+
+/**
+ * sof_pcm_suspend_complete - restore the FE dai_links after a system suspend
+ * @sdev: SOF device
+ *
+ * Called from the PM complete callback, clears the ignore_suspend flag of the
+ * dai_links which was set by sof_pcm_suspend_prepare() and ends the suspend
+ * cycle for which the streams were kept running.
+ */
+void sof_pcm_suspend_complete(struct snd_sof_dev *sdev)
+{
+	struct snd_sof_pcm *spcm;
+
+	sdev->streams_kept_on_suspend = false;
+
+	list_for_each_entry(spcm, &sdev->pcm_list, list) {
+		if (!spcm->suspend_kept_link)
+			continue;
+
+		spcm->suspend_kept_link->ignore_suspend = 0;
+		spcm->suspend_kept_link = NULL;
+	}
 }
 
 static int sof_pcm_hw_free(struct snd_soc_component *component,
@@ -408,6 +646,8 @@ static int sof_pcm_trigger(struct snd_soc_component *component,
 
 	switch (cmd) {
 	case SNDRV_PCM_TRIGGER_PAUSE_PUSH:
+		/* the stream is paused, it is no longer kept running */
+		spcm->stream[substream->stream].suspend_ignored = false;
 		ipc_first = true;
 		break;
 	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
@@ -415,48 +655,18 @@ static int sof_pcm_trigger(struct snd_soc_component *component,
 			ipc_first = true;
 		break;
 	case SNDRV_PCM_TRIGGER_START:
-		if (spcm->stream[substream->stream].suspend_ignored) {
-			/*
-			 * This case will be triggered when INFO_RESUME is
-			 * not supported, no need to re-start streams that
-			 * remained enabled in D0ix.
-			 */
-			spcm->stream[substream->stream].suspend_ignored = false;
-			return 0;
-		}
-
 		if (pcm_ops && pcm_ops->ipc_first_on_start)
 			ipc_first = true;
 		break;
-	case SNDRV_PCM_TRIGGER_RESUME:
-		if (spcm->stream[substream->stream].suspend_ignored) {
-			spcm->stream[substream->stream].suspend_ignored = false;
-			return 0;
-		}
-		spcm_err(spcm, substream->stream, "RESUME trigger is not supported\n");
-		return -EINVAL;
 	case SNDRV_PCM_TRIGGER_SUSPEND:
-		/*
-		 * Set the suspend_ignored flag for D0I3-compatible streams used
-		 * for WoV to keep the firmware pipeline running.
-		 * WoV streams can be indetified by:
-		 * They are capture streams and
-		 * They have the d0i3_compatible flag set and
-		 * They don't use Deep Buffer
-		 */
-		if (sdev->system_suspend_target == SOF_SUSPEND_S0IX &&
-		    substream->stream == SNDRV_PCM_STREAM_CAPTURE &&
-		    spcm->stream[substream->stream].d0i3_compatible &&
-		    spcm->stream[substream->stream].dsp_max_burst_size_in_ms <= 1) {
-			spcm->stream[substream->stream].suspend_ignored = true;
-			return 0;
-		}
 		/* On suspend the DMA must be stopped in DSPless mode */
 		if (sdev->dspless_mode_selected)
 			reset_hw_params = true;
 
 		fallthrough;
 	case SNDRV_PCM_TRIGGER_STOP:
+		/* the stream is stopped, it is no longer kept running */
+		spcm->stream[substream->stream].suspend_ignored = false;
 		ipc_first = true;
 		if (pcm_ops && pcm_ops->reset_hw_params_during_stop)
 			reset_hw_params = true;
@@ -808,6 +1018,12 @@ pm_error:
 
 static void sof_pcm_remove(struct snd_soc_component *component)
 {
+	struct snd_sof_dev *sdev = snd_soc_component_get_drvdata(component);
+
+	/* the widgets might be already freed, do not restore them */
+	snd_soc_dapm_dai_free_widgets(&sdev->ignore_suspend_widgets);
+	sdev->ignore_suspend_widgets = NULL;
+
 	/* remove topology */
 	snd_soc_tplg_component_remove(component);
 }
