@@ -175,9 +175,14 @@ u64 sof_ipc4_frames_dai_to_host(struct sof_ipc4_timestamp_info *time_info, u64 v
 
 #if IS_ENABLED(CONFIG_SND_SOC_SOF_COMPRESS)
 void sof_ipc4_compr_drain_done(struct snd_sof_dev *sdev, void *ipc_message);
+void sof_ipc4_compr_process_error(struct snd_sof_dev *sdev, u32 module_id,
+				  u32 instance_id, u32 error_code);
 #else
 static inline void sof_ipc4_compr_drain_done(struct snd_sof_dev *sdev,
 					     void *ipc_message) { }
+static inline void sof_ipc4_compr_process_error(struct snd_sof_dev *sdev,
+						u32 module_id, u32 instance_id,
+						u32 error_code) { }
 #endif
 
 #endif
