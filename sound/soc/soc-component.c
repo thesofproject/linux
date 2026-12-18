@@ -1423,7 +1423,10 @@ struct device_node *snd_soc_component_to_node(struct snd_soc_component *componen
 	struct device_node *of_node;
 
 	of_node = component->dev->of_node;
-	if (!of_node && component->dev->parent)
+	/* the parent's node belongs to the parent's component, if it has one */
+	if (!of_node && component->dev->parent &&
+	    component->dev->parent->of_node &&
+	    !snd_soc_component_lookup_nolock(component->dev->parent, NULL))
 		of_node = component->dev->parent->of_node;
 
 	return of_node;
