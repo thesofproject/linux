@@ -116,7 +116,9 @@ struct usb_offload_ops {
  *		     module parameter of the library overrides it for testing.
  *		     Playback with implicit feedback, and the capture it syncs
  *		     to, stays on the host whatever this says: the DSP cannot
- *		     follow that clock.
+ *		     follow that clock. So does the playback of a device which
+ *		     needs a length in front of every packet
+ *		     (QUIRK_FLAG_TX_LENGTH).
  */
 struct usb_offload_res {
 	struct device			*dev;

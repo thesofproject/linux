@@ -68,11 +68,16 @@ MODULE_PARM_DESC(allow_feedback,
  * feedback source for the sender to follow it. A host whose DSP applies that
  * feedback in a way which degrades the audio keeps such streams to itself
  * (usb_offload_res.async_playback_on_host), unless allowed for testing.
+ *
+ * A device which needs the host to put the length of each packet in front of
+ * it (QUIRK_FLAG_TX_LENGTH, the Zoom R16/24) gets that only from the URB path.
+ * The DSP would send it raw samples, so its playback stays on the host too.
  */
 static bool usb_offload_playback_kept(const struct usb_offload_ctx *ctx,
+				      const struct snd_usb_audio *chip,
 				      const struct audioformat *fp)
 {
-	if (fp->implicit_fb)
+	if (fp->implicit_fb || (chip->quirk_flags & QUIRK_FLAG_TX_LENGTH))
 		return true;
 
 	if (!ctx->async_playback_on_host || allow_feedback)
@@ -100,7 +105,7 @@ static bool usb_offload_fmt_offloadable(const struct usb_offload_ctx *ctx,
 	struct snd_usb_stream *as;
 
 	if (direction == SNDRV_PCM_STREAM_PLAYBACK)
-		return !usb_offload_playback_kept(ctx, fp);
+		return !usb_offload_playback_kept(ctx, chip, fp);
 
 	if (fp->implicit_fb)
 		return false;
@@ -112,7 +117,7 @@ static bool usb_offload_fmt_offloadable(const struct usb_offload_ctx *ctx,
 
 		list_for_each_entry(pfp, &as->substream[SNDRV_PCM_STREAM_PLAYBACK].fmt_list, list) {
 			if (pfp->implicit_fb && pfp->sync_ep == fp->endpoint &&
-			    usb_offload_playback_kept(ctx, pfp))
+			    usb_offload_playback_kept(ctx, chip, pfp))
 				return false;
 		}
 	}
@@ -938,8 +943,10 @@ static void usb_offload_ua_build_id(const struct usb_offload_ctx *ctx,
 		if (subs->num_formats && !usb_offload_subs_offloadable(ctx, subs)) {
 			if (log)
 				dev_dbg(&chip->dev->dev,
-					"USB offload: PCM %u playback needs clock feedback, not offloaded\n",
-					as->pcm->device);
+					"USB offload: PCM %u playback needs %s, not offloaded\n",
+					as->pcm->device,
+					chip->quirk_flags & QUIRK_FLAG_TX_LENGTH ?
+					"packet length headers" : "clock feedback");
 		} else if (subs->num_formats &&
 			   id->num_playback < USB_OFFLOAD_MAX_PCM) {
 			index = id->num_playback++;
