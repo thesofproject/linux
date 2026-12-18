@@ -10,6 +10,8 @@
 #include <linux/module.h>
 #include <linux/soundwire/sdw.h>
 #include <linux/soundwire/sdw_type.h>
+#include <sound/pcm_params.h>
+#include <sound/sdw.h>
 #include <sound/sdca_function.h>
 #include <sound/soc_sdw_utils.h>
 
@@ -370,8 +372,18 @@ struct asoc_sdw_codec_info codec_info_list[] = {
 				.quirk = SOC_SDW_CODEC_MIC,
 				.quirk_exclude = true,
 			},
+			/* Companion amp */
+			{
+				.direction = {true, true},
+				.dai_name = "rt712-sdca-aif4",
+				.component_name = "rt712",
+				.dai_type = SOC_SDW_DAI_TYPE_AMP,
+				.dailink = {SOC_SDW_AMP_OUT_DAI_ID, SOC_SDW_AMP_IN_DAI_ID},
+				.rtd_init = asoc_sdw_rt_mf_sdca_spk_rtd_init,
+				.quirk = SOC_SDW_COMPANION_AMPS,
+			},
 		},
-		.dai_num = 3,
+		.dai_num = 4,
 	},
 	{
 		.vendor_id = 0x025d,
@@ -535,8 +547,16 @@ struct asoc_sdw_codec_info codec_info_list[] = {
 				.widgets = generic_dmic_widgets,
 				.num_widgets = ARRAY_SIZE(generic_dmic_widgets),
 			},
+			/* Companion amp */
+			{
+				.direction = {true, true},
+				.dai_name = "rt1320-aif3",
+				.dai_type = SOC_SDW_DAI_TYPE_AMP,
+				.dailink = {SOC_SDW_AMP_OUT_DAI_ID, SOC_SDW_AMP_IN_DAI_ID},
+				.quirk = SOC_SDW_COMPANION_AMPS,
+			},
 		},
-		.dai_num = 2,
+		.dai_num = 3,
 	},
 	{
 		.vendor_id = 0x025d,
@@ -682,8 +702,18 @@ struct asoc_sdw_codec_info codec_info_list[] = {
 				.quirk = SOC_SDW_CODEC_MIC,
 				.quirk_exclude = true,
 			},
+			/* Companion amp */
+			{
+				.direction = {true, false},
+				.dai_name = "rt721-sdca-aif4",
+				.component_name = "rt721",
+				.dai_type = SOC_SDW_DAI_TYPE_AMP,
+				.dailink = {SOC_SDW_AMP_OUT_DAI_ID, SOC_SDW_AMP_IN_DAI_ID},
+				.rtd_init = asoc_sdw_rt_mf_sdca_spk_rtd_init,
+				.quirk = SOC_SDW_COMPANION_AMPS,
+			},
 		},
-		.dai_num = 3,
+		.dai_num = 4,
 	},
 	{
 		.vendor_id = 0x025d,
@@ -728,8 +758,18 @@ struct asoc_sdw_codec_info codec_info_list[] = {
 				.quirk = SOC_SDW_CODEC_MIC,
 				.quirk_exclude = true,
 			},
+			/* Companion amp */
+			{
+				.direction = {true, false},
+				.dai_name = "rt721-sdca-aif4",
+				.component_name = "rt721",
+				.dai_type = SOC_SDW_DAI_TYPE_AMP,
+				.dailink = {SOC_SDW_AMP_OUT_DAI_ID, SOC_SDW_AMP_IN_DAI_ID},
+				.rtd_init = asoc_sdw_rt_mf_sdca_spk_rtd_init,
+				.quirk = SOC_SDW_COMPANION_AMPS,
+			},
 		},
-		.dai_num = 3,
+		.dai_num = 4,
 	},
 	{
 		.vendor_id = 0x025d,
@@ -1039,8 +1079,15 @@ struct asoc_sdw_codec_info codec_info_list[] = {
 				.dai_type = SOC_SDW_DAI_TYPE_AMP,
 				.dailink = {SOC_SDW_UNUSED_DAI_ID, SOC_SDW_AMP_IN_DAI_ID},
 			},
+			{
+				.direction = {true, true},
+				.dai_name = "cs35l56-ot127",
+				.dai_type = SOC_SDW_DAI_TYPE_AMP,
+				.dailink = {SOC_SDW_AMP_OUT_DAI_ID, SOC_SDW_AMP_IN_DAI_ID},
+				.quirk = SOC_SDW_COMPANION_AMPS,
+			},
 		},
-		.dai_num = 2,
+		.dai_num = 3,
 	},
 	{
 		.vendor_id = 0x01fa,
@@ -1067,8 +1114,15 @@ struct asoc_sdw_codec_info codec_info_list[] = {
 				.dai_type = SOC_SDW_DAI_TYPE_AMP,
 				.dailink = {SOC_SDW_UNUSED_DAI_ID, SOC_SDW_AMP_IN_DAI_ID},
 			},
+			{
+				.direction = {true, true},
+				.dai_name = "cs35l56-ot127",
+				.dai_type = SOC_SDW_DAI_TYPE_AMP,
+				.dailink = {SOC_SDW_AMP_OUT_DAI_ID, SOC_SDW_AMP_IN_DAI_ID},
+				.quirk = SOC_SDW_COMPANION_AMPS,
+			},
 		},
-		.dai_num = 2,
+		.dai_num = 3,
 	},
 	{
 		.vendor_id = 0x01fa,
@@ -1095,8 +1149,15 @@ struct asoc_sdw_codec_info codec_info_list[] = {
 				.dai_type = SOC_SDW_DAI_TYPE_AMP,
 				.dailink = {SOC_SDW_UNUSED_DAI_ID, SOC_SDW_AMP_IN_DAI_ID},
 			},
+			{
+				.direction = {true, true},
+				.dai_name = "cs35l56-ot127",
+				.dai_type = SOC_SDW_DAI_TYPE_AMP,
+				.dailink = {SOC_SDW_AMP_OUT_DAI_ID, SOC_SDW_AMP_IN_DAI_ID},
+				.quirk = SOC_SDW_COMPANION_AMPS,
+			},
 		},
-		.dai_num = 2,
+		.dai_num = 3,
 	},
 	{
 		.vendor_id = 0x01fa,
@@ -1123,8 +1184,15 @@ struct asoc_sdw_codec_info codec_info_list[] = {
 				.dai_type = SOC_SDW_DAI_TYPE_AMP,
 				.dailink = {SOC_SDW_UNUSED_DAI_ID, SOC_SDW_AMP_IN_DAI_ID},
 			},
+			{
+				.direction = {true, true},
+				.dai_name = "cs35l56-ot127",
+				.dai_type = SOC_SDW_DAI_TYPE_AMP,
+				.dailink = {SOC_SDW_AMP_OUT_DAI_ID, SOC_SDW_AMP_IN_DAI_ID},
+				.quirk = SOC_SDW_COMPANION_AMPS,
+			},
 		},
-		.dai_num = 2,
+		.dai_num = 3,
 	},
 	{
 		.vendor_id = 0x01fa,
@@ -1899,9 +1967,27 @@ skip_add_controls_widgets:
 	}
 
 	if (spk_components) {
-		/* Update card components for speaker components */
-		card->components = devm_kasprintf(card->dev, GFP_KERNEL, "%s spk:%s",
-						  card->components, spk_components);
+		const char *spk_tag = NULL;
+
+		/*
+		 * The speakers can be in different dai links, e.g. a companion amp
+		 * link. Report all speakers in one "spk:" tag, so append to the
+		 * existing tag instead of adding a new one.
+		 */
+		if (card->components)
+			spk_tag = strstr(card->components, " spk:");
+
+		if (spk_tag) {
+			const char *end = strchrnul(spk_tag + 1, ' ');
+
+			card->components = devm_kasprintf(card->dev, GFP_KERNEL, "%.*s+%s%s",
+							  (int)(end - card->components),
+							  card->components, spk_components, end);
+		} else {
+			/* Update card components for speaker components */
+			card->components = devm_kasprintf(card->dev, GFP_KERNEL, "%s spk:%s",
+							  card->components, spk_components);
+		}
 		if (!card->components)
 			return -ENOMEM;
 	}
@@ -1923,7 +2009,7 @@ int asoc_sdw_prepare(struct snd_pcm_substream *substream)
 	struct sdw_stream_runtime *sdw_stream;
 	struct snd_soc_dai *dai;
 
-	/* Find stream from first CPU DAI */
+	/* Assume there is only one main amp */
 	dai = snd_soc_rtd_to_cpu(rtd, 0);
 
 	sdw_stream = snd_soc_dai_get_stream(dai, substream->stream);
@@ -1943,7 +2029,7 @@ int asoc_sdw_trigger(struct snd_pcm_substream *substream, int cmd)
 	struct snd_soc_dai *dai;
 	int ret;
 
-	/* Find stream from first CPU DAI */
+	/* Assume there is only one main amp */
 	dai = snd_soc_rtd_to_cpu(rtd, 0);
 
 	sdw_stream = snd_soc_dai_get_stream(dai, substream->stream);
@@ -2048,7 +2134,7 @@ int asoc_sdw_hw_free(struct snd_pcm_substream *substream)
 	struct sdw_stream_runtime *sdw_stream;
 	struct snd_soc_dai *dai;
 
-	/* Find stream from first CPU DAI */
+	/* Assume there is only one main amp */
 	dai = snd_soc_rtd_to_cpu(rtd, 0);
 
 	sdw_stream = snd_soc_dai_get_stream(dai, substream->stream);
@@ -2066,6 +2152,211 @@ void asoc_sdw_shutdown(struct snd_pcm_substream *substream)
 	sdw_shutdown_stream(substream);
 }
 EXPORT_SYMBOL_NS(asoc_sdw_shutdown, "SND_SOC_SDW_UTILS");
+
+void *asoc_sdw_c_amp_get_sdw_stream(struct snd_soc_dai *dai, int direction)
+{
+	void *sdw_stream = snd_soc_dai_dma_data_get(dai, direction);
+
+	dev_dbg(dai->dev, "%s %s id %d direction %d", __func__, dai->name,
+		dai->id, direction);
+
+	return sdw_stream ? sdw_stream : ERR_PTR(-EINVAL);
+}
+EXPORT_SYMBOL_NS(asoc_sdw_c_amp_get_sdw_stream, "SND_SOC_SDW_UTILS");
+
+int asoc_sdw_c_amp_link_startup(struct snd_pcm_substream *substream)
+{
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+	struct snd_soc_dai *dai = snd_soc_rtd_to_cpu(rtd, 0);
+	struct sdw_stream_runtime *sdw_stream;
+	int i, ret;
+
+	dev_dbg(rtd->dev, "%s substream stream %d\n", __func__, substream->stream);
+
+	/* Reuse the shared DAI stream if another DAPM path already started it. */
+	sdw_stream = snd_soc_dai_get_stream(dai, substream->stream);
+	if (!IS_ERR_OR_NULL(sdw_stream))
+		return 0;
+
+	ret = sdw_startup_stream(substream);
+	if (ret) {
+		dev_err(dai->dev, "%s startup failed: %d\n", __func__, ret);
+		return ret;
+	}
+
+	/* Retrieve the newly allocated stream to configure its transport type. */
+	sdw_stream = snd_soc_dai_get_stream(dai, substream->stream);
+	if (IS_ERR(sdw_stream)) {
+		dev_err(dai->dev, "no stream found for DAI %s\n", dai->name);
+		return PTR_ERR(sdw_stream);
+	}
+
+	sdw_stream->transport_type = SDW_TRANSPORT_PERIPHERAL_PERIPHERAL;
+
+	for_each_rtd_dais(rtd, i, dai) {
+		snd_soc_dai_set_stream(dai, sdw_stream, SNDRV_PCM_STREAM_PLAYBACK);
+		snd_soc_dai_set_stream(dai, sdw_stream, SNDRV_PCM_STREAM_CAPTURE);
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL_NS(asoc_sdw_c_amp_link_startup, "SND_SOC_SDW_UTILS");
+
+int asoc_sdw_c_amp_link_hw_params(struct snd_pcm_substream *substream,
+				  struct snd_pcm_hw_params *params)
+{
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+	struct snd_soc_dai *dai = snd_soc_rtd_to_cpu(rtd, 0);
+	struct sdw_stream_runtime *sdw_stream;
+	struct sdw_stream_config sconfig = { };
+	struct sdw_port_config pconfig = { };
+	struct sdw_slave *slave;
+	int retval;
+
+	dev_dbg(rtd->dev, "%s substream stream %d", __func__, substream->stream);
+
+	sdw_stream = snd_soc_dai_get_dma_data(dai, substream);
+	if (!sdw_stream)
+		return -EINVAL;
+
+	snd_sdw_params_to_config(substream, params, &sconfig, &pconfig);
+
+	sconfig.type = SDW_STREAM_PCM;
+	sconfig.transport_type = SDW_TRANSPORT_PERIPHERAL_PERIPHERAL;
+
+	/* All slaves are on the same bus so all have the same slave->master */
+	slave = dev_to_sdw_dev(dai->dev);
+	retval = sdw_stream_add_master(slave->bus, &sconfig, &pconfig, 1, sdw_stream);
+	if (retval) {
+		dev_err(dai->dev, "%s: Unable to add master, ret=%d\n", __func__, retval);
+		return retval;
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL_NS(asoc_sdw_c_amp_link_hw_params, "SND_SOC_SDW_UTILS");
+
+int asoc_sdw_c_amp_link_prepare(struct snd_pcm_substream *substream)
+{
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+	struct snd_soc_dai *dai = snd_soc_rtd_to_cpu(rtd, 0);
+	struct sdw_stream_runtime *sdw_stream;
+	int ret;
+
+	/*
+	 * The companion stream is set for both directions in asoc_sdw_c_amp_link_startup(),
+	 * so it can be enabled from either direction.
+	 */
+
+	dev_dbg(rtd->dev, "%s substream stream %d", __func__, substream->stream);
+
+	sdw_stream = snd_soc_dai_get_stream(dai, substream->stream);
+	if (IS_ERR(sdw_stream)) {
+		dev_err(dai->dev, "%s no stream found for DAI %s id %d\n",
+			__func__, dai->name, dai->id);
+		return PTR_ERR(sdw_stream);
+	}
+
+	if (sdw_stream->state == SDW_STREAM_ENABLED)
+		return 0;
+
+	ret = sdw_prepare_stream(sdw_stream);
+	if (ret) {
+		dev_err(dai->dev, "%s prepare failed: %d\n", __func__, ret);
+		return ret;
+	}
+
+	ret = sdw_enable_stream(sdw_stream);
+	if (ret)
+		dev_err(dai->dev, "%s trigger failed: %d\n", __func__, ret);
+
+	return ret;
+}
+EXPORT_SYMBOL_NS(asoc_sdw_c_amp_link_prepare, "SND_SOC_SDW_UTILS");
+
+int asoc_sdw_c_amp_link_hw_free(struct snd_pcm_substream *substream)
+{
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+	struct snd_soc_dai *dai = snd_soc_rtd_to_cpu(rtd, 0);
+	struct sdw_stream_runtime *sdw_stream =
+		snd_soc_dai_get_dma_data(dai, substream);
+	struct sdw_slave *slave;
+	int ret = 0;
+	int cleanup_ret;
+
+	dev_dbg(dai->dev, "%s substream stream %d", __func__, substream->stream);
+
+	/* Assume there is only one main amp */
+	sdw_stream = snd_soc_dai_get_stream(dai, substream->stream);
+	if (IS_ERR(sdw_stream)) {
+		dev_err(dai->dev, "%s no stream found for DAI %s\n", __func__, dai->name);
+		return PTR_ERR(sdw_stream);
+	}
+
+	/*
+	 * A failed prepare/enable leaves the stream CONFIGURED/PREPARED;
+	 * still remove it from the bus
+	 */
+	if (sdw_stream->state == SDW_STREAM_ENABLED) {
+		cleanup_ret = sdw_disable_stream(sdw_stream);
+		if (cleanup_ret) {
+			dev_err(dai->dev, "%s trigger (disable stream) failed: %d\n",
+				__func__, cleanup_ret);
+			ret = cleanup_ret;
+			if (sdw_stream->state == SDW_STREAM_ENABLED)
+				return ret;
+		}
+	}
+
+	if (sdw_stream->state == SDW_STREAM_PREPARED ||
+	    sdw_stream->state == SDW_STREAM_DISABLED) {
+		cleanup_ret = sdw_deprepare_stream(sdw_stream);
+		if (cleanup_ret) {
+			dev_err(dai->dev, "%s deprepare failed: %d\n",
+				__func__, cleanup_ret);
+			if (!ret)
+				ret = cleanup_ret;
+			return ret;
+		}
+	}
+
+	/* All slaves are on the same bus so all have the same slave->master */
+	slave = dev_to_sdw_dev(dai->dev);
+	cleanup_ret = sdw_stream_remove_master(slave->bus, sdw_stream);
+	if (cleanup_ret < 0) {
+		dev_err(dai->dev, "remove master from stream %s failed: %d\n",
+			sdw_stream->name, cleanup_ret);
+		if (!ret)
+			ret = cleanup_ret;
+	}
+
+	return ret;
+}
+EXPORT_SYMBOL_NS(asoc_sdw_c_amp_link_hw_free, "SND_SOC_SDW_UTILS");
+
+void asoc_sdw_c_amp_link_shutdown(struct snd_pcm_substream *substream)
+{
+	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
+	struct snd_soc_dai *dai = snd_soc_rtd_to_cpu(rtd, 0);
+	struct sdw_stream_runtime *sdw_stream;
+	int i;
+
+	dev_dbg(rtd->dev, "%s substream stream %d", __func__, substream->stream);
+
+	sdw_stream = snd_soc_dai_get_stream(dai, substream->stream);
+	if (!IS_ERR_OR_NULL(sdw_stream) && !list_empty(&sdw_stream->master_list)) {
+		dev_err(rtd->dev, "%s stream still has master runtimes\n", __func__);
+		return;
+	}
+
+	sdw_shutdown_stream(substream);
+
+	for_each_rtd_dais(rtd, i, dai) {
+		snd_soc_dai_stream_dma_data_set_playback(dai, NULL);
+		snd_soc_dai_stream_dma_data_set_capture(dai, NULL);
+	}
+}
+EXPORT_SYMBOL_NS(asoc_sdw_c_amp_link_shutdown, "SND_SOC_SDW_UTILS");
 
 static bool asoc_sdw_is_unique_device(const struct snd_soc_acpi_link_adr *adr_link,
 				      unsigned int sdw_version,
@@ -2321,12 +2612,14 @@ static int is_sdca_aux_dev_present(struct device *dev,
 }
 
 int asoc_sdw_count_sdw_endpoints(struct snd_soc_card *card,
-				 int *num_devs, int *num_ends, int *num_aux)
+				 int *num_devs, int *num_ends, int *num_aux, int *num_comp_amps)
 {
 	struct device *dev = card->dev;
+	struct asoc_sdw_mc_private *ctx = snd_soc_card_get_drvdata(card);
 	struct snd_soc_acpi_mach *mach = dev_get_platdata(dev);
 	struct snd_soc_acpi_mach_params *mach_params = &mach->mach_params;
 	const struct snd_soc_acpi_link_adr *adr_link;
+	u32 companion_amp_mask = 0;
 	int i, j, ret;
 
 	for (adr_link = mach_params->links; adr_link->num_adr; adr_link++) {
@@ -2336,11 +2629,33 @@ int asoc_sdw_count_sdw_endpoints(struct snd_soc_card *card,
 			const struct snd_soc_acpi_adr_device *adr_dev = &adr_link->adr_d[i];
 			struct asoc_sdw_codec_info *codec_info;
 
-			*num_ends += adr_dev->num_endpoints;
-
 			codec_info = asoc_sdw_find_codec_info_part(adr_dev->adr);
 			if (!codec_info)
 				return -EINVAL;
+
+			for (j = 0; j < adr_dev->num_endpoints; j++) {
+				const struct snd_soc_acpi_endpoint *adr_end;
+
+				adr_end = &adr_dev->endpoints[j];
+
+				/* Skip companion amps */
+				if (adr_end->num >= codec_info->dai_num)
+					continue;
+				if (codec_info->dais[adr_end->num].quirk & SOC_SDW_COMPANION_AMPS) {
+					if (adr_end->group_id >=
+					    BITS_PER_TYPE(companion_amp_mask)) {
+						dev_err(dev, "invalid companion group_id %d\n",
+							adr_end->group_id);
+						return -EINVAL;
+					}
+					/* The companion amp is only present with the quirk */
+					if (!(ctx->mc_quirk & SOC_SDW_COMPANION_AMPS))
+						continue;
+					companion_amp_mask |= BIT(adr_end->group_id);
+					continue;
+				}
+				(*num_ends)++;
+			}
 
 			for (j = 0; j < codec_info->aux_num; j++) {
 				ret = is_sdca_aux_dev_present(dev, codec_info->auxs[j].codec_name,
@@ -2353,6 +2668,7 @@ int asoc_sdw_count_sdw_endpoints(struct snd_soc_card *card,
 		}
 	}
 
+	*num_comp_amps = hweight32(companion_amp_mask);
 	dev_dbg(dev, "Found %d devices with %d endpoints\n", *num_devs, *num_ends);
 
 	return 0;
@@ -2459,20 +2775,99 @@ static int is_sdca_endpoint_present(struct device *dev,
 	return 0;
 }
 
+/*
+ * A companion amp gets its audio data from the main amp, which in turn gets it from the
+ * host through its regular speaker endpoint. Make sure that the regular speaker endpoint
+ * of each main amp is present, and that the companion amps are on the same link as the
+ * main amp.
+ */
+static int asoc_sdw_check_companion_amps(struct device *dev,
+					 struct asoc_sdw_endpoint *soc_ends,
+					 int num_ends,
+					 struct asoc_sdw_companion_amp_endpoint *comp_ends,
+					 int num_comp_amps)
+{
+	const struct asoc_sdw_endpoint *main_amp;
+	const struct asoc_sdw_endpoint *comp_end;
+	int i, j;
+
+	for (i = 0; i < num_comp_amps; i++) {
+		main_amp = comp_ends[i].main_amp;
+		if (!main_amp) {
+			dev_err(dev, "companion amp group %d: no main amp\n", i);
+			return -EINVAL;
+		}
+
+		for (j = 0; j < num_ends; j++) {
+			if (soc_ends[j].codec_info == main_amp->codec_info &&
+			    soc_ends[j].link_mask == main_amp->link_mask &&
+			    soc_ends[j].dai_info->dai_type == SOC_SDW_DAI_TYPE_AMP &&
+			    !strcmp(soc_ends[j].codec_name, main_amp->codec_name))
+				break;
+		}
+
+		if (j == num_ends) {
+			dev_err(dev, "companion amp group %d: no speaker endpoint for main amp %s\n",
+				i, main_amp->codec_name);
+			return -EINVAL;
+		}
+
+		/*
+		 * The companion stream is a peripheral to peripheral stream, which can only
+		 * be exchanged between peripherals on the same link.
+		 */
+		list_for_each_entry(comp_end, &comp_ends[i].comp_ends, list) {
+			if (comp_end->link_mask != main_amp->link_mask) {
+				dev_err(dev,
+					"companion amp group %d: %s and main amp %s are on different links\n",
+					i, comp_end->codec_name, main_amp->codec_name);
+				return -EINVAL;
+			}
+		}
+	}
+
+	return 0;
+}
+
 int asoc_sdw_parse_sdw_endpoints(struct device *dev,
 				 struct asoc_sdw_mc_private *ctx,
 				 struct snd_soc_aux_dev *soc_aux,
 				 struct asoc_sdw_dailink *soc_dais,
 				 struct asoc_sdw_endpoint *soc_ends,
+				 struct asoc_sdw_companion_amp_endpoint *comp_ends,
 				 int *num_devs)
 {
 	struct snd_soc_acpi_mach *mach = dev_get_platdata(dev);
 	struct snd_soc_acpi_mach_params *mach_params = &mach->mach_params;
 	const struct snd_soc_acpi_link_adr *adr_link;
 	struct asoc_sdw_endpoint *soc_end = soc_ends;
+	u32 companion_amp_mask = 0;
 	int num_dais = 0;
 	int i, j;
 	int ret;
+
+	/* Get companion_amp_mask to calculate the companion amp group array index */
+	for (adr_link = mach_params->links; adr_link->num_adr; adr_link++) {
+		for (i = 0; i < adr_link->num_adr; i++) {
+			const struct snd_soc_acpi_adr_device *adr_dev = &adr_link->adr_d[i];
+			struct asoc_sdw_codec_info *codec_info;
+
+			codec_info = asoc_sdw_find_codec_info_part(adr_dev->adr);
+			if (!codec_info)
+				return -EINVAL;
+
+			for (j = 0; j < adr_dev->num_endpoints; j++) {
+				if (adr_dev->endpoints[j].num >= codec_info->dai_num)
+					continue;
+				if (!(codec_info->dais[adr_dev->endpoints[j].num].quirk &
+				      SOC_SDW_COMPANION_AMPS))
+					continue;
+				if (!(ctx->mc_quirk & SOC_SDW_COMPANION_AMPS))
+					continue;
+				companion_amp_mask |= BIT(adr_dev->endpoints[j].group_id);
+			}
+		}
+	}
 
 	for (adr_link = mach_params->links; adr_link->num_adr; adr_link++) {
 		int num_link_dailinks = 0;
@@ -2544,9 +2939,53 @@ int asoc_sdw_parse_sdw_endpoints(struct device *dev,
 				int stream;
 
 				adr_end = &adr_dev->endpoints[j];
+				if (adr_end->num >= codec_info->dai_num) {
+					dev_err(dev,
+						"%d is too many endpoints for codec: 0x%x\n",
+						adr_end->num, codec_info->part_id);
+					return -EINVAL;
+				}
 				dai_info = &codec_info->dais[adr_end->num];
-				soc_dai = asoc_sdw_find_dailink(soc_dais, adr_end);
 
+				if (dai_info->quirk & SOC_SDW_COMPANION_AMPS) {
+					struct asoc_sdw_endpoint *comp_end;
+					int comp_index;
+
+					if (!(ctx->mc_quirk & SOC_SDW_COMPANION_AMPS))
+						continue;
+
+					comp_index = hweight32(companion_amp_mask &
+							       (BIT(adr_end->group_id) - 1));
+
+					codec_name = asoc_sdw_get_codec_name(dev, dai_info,
+									     adr_link, i);
+					if (IS_ERR(codec_name))
+						return PTR_ERR(codec_name);
+					if (!codec_name)
+						return -ENOMEM;
+
+					comp_end = devm_kcalloc(dev, 1, sizeof(*comp_end),
+								GFP_KERNEL);
+					if (!comp_end)
+						return -ENOMEM;
+					comp_end->name_prefix = adr_dev->name_prefix;
+
+					comp_end->link_mask = adr_link->mask;
+					comp_end->codec_name = codec_name;
+					comp_end->codec_info = codec_info;
+					comp_end->dai_info = dai_info;
+
+					/* group_position = 0 is the main amp */
+					if (!adr_end->group_position)
+						comp_ends[comp_index].main_amp = comp_end;
+					else
+						list_add_tail(&comp_end->list,
+							      &comp_ends[comp_index].comp_ends);
+
+					continue;
+				}
+
+				soc_dai = asoc_sdw_find_dailink(soc_dais, adr_end);
 				/*
 				 * quirk should have higher priority than the sdca properties
 				 * in the BIOS. We can't always check the DAI quirk because we
@@ -2590,13 +3029,6 @@ int asoc_sdw_parse_sdw_endpoints(struct device *dev,
 					adr_end->aggregated ? "group" : "solo",
 					adr_end->group_id);
 
-				if (adr_end->num >= codec_info->dai_num) {
-					dev_err(dev,
-						"%d is too many endpoints for codec: 0x%x\n",
-						adr_end->num, codec_info->part_id);
-					return -EINVAL;
-				}
-
 				for_each_pcm_streams(stream) {
 					if (dai_info->direction[stream] &&
 					    dai_info->dailink[stream] < 0) {
@@ -2639,6 +3071,11 @@ int asoc_sdw_parse_sdw_endpoints(struct device *dev,
 
 		ctx->append_dai_type |= (num_link_dailinks > 1);
 	}
+
+	ret = asoc_sdw_check_companion_amps(dev, soc_ends, soc_end - soc_ends, comp_ends,
+					    hweight32(companion_amp_mask));
+	if (ret)
+		return ret;
 
 	return num_dais;
 }

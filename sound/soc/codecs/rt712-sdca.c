@@ -1198,6 +1198,7 @@ static const struct snd_soc_dapm_route rt712_sdca_audio_map[] = {
 
 static const struct snd_soc_dapm_widget rt712_sdca_spk_dapm_widgets[] = {
 	SND_SOC_DAPM_AIF_IN("DP3RX", "DP3 Playback", 0, SND_SOC_NOPM, 0, 0),
+	SND_SOC_DAPM_AIF_IN("DP3RX-Comp", "DP3 Comp-In", 0, SND_SOC_NOPM, 0, 0),
 
 	/* Digital Interface */
 	SND_SOC_DAPM_PGA("FU06", SND_SOC_NOPM, 0, 0, NULL, 0),
@@ -1215,6 +1216,7 @@ static const struct snd_soc_dapm_widget rt712_sdca_spk_dapm_widgets[] = {
 
 static const struct snd_soc_dapm_route rt712_sdca_spk_dapm_routes[] = {
 	{ "FU06", NULL, "DP3RX" },
+	{ "FU06", NULL, "DP3RX-Comp" },
 	{ "FU06", NULL, "PDE 23" },
 	{ "OT23 L", "Switch", "FU06" },
 	{ "OT23 R", "Switch", "FU06" },
@@ -1661,6 +1663,25 @@ static void rt712_sdca_shutdown(struct snd_pcm_substream *substream,
 	snd_soc_dai_set_dma_data(dai, substream, NULL);
 }
 
+static struct sdw_stream_runtime *rt712_sdca_get_sdw_stream(struct snd_pcm_substream *substream,
+							     struct snd_soc_dai *dai)
+{
+	struct snd_soc_pcm_runtime *rtd;
+	struct snd_soc_dai *cpu_dai;
+
+	if (dai->id != RT712_AIF4)
+		return snd_soc_dai_get_dma_data(dai, substream);
+
+	/*
+	 * The companion stream is owned by the main amp, which is the CPU DAI of the
+	 * codec-to-codec link and uses the capture direction.
+	 */
+	rtd = snd_soc_substream_to_rtd(substream);
+	cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+
+	return snd_soc_dai_get_stream(cpu_dai, SNDRV_PCM_STREAM_CAPTURE);
+}
+
 static int rt712_sdca_pcm_hw_params(struct snd_pcm_substream *substream,
 				struct snd_pcm_hw_params *params,
 				struct snd_soc_dai *dai)
@@ -1674,7 +1695,14 @@ static int rt712_sdca_pcm_hw_params(struct snd_pcm_substream *substream,
 	unsigned int sampling_rate;
 
 	dev_dbg(dai->dev, "%s %s id %d", __func__, dai->name, dai->id);
-	sdw_stream = snd_soc_dai_get_dma_data(dai, substream);
+	dev_dbg(dai->dev, "%s substream stream %d", __func__, substream->stream);
+
+	sdw_stream = rt712_sdca_get_sdw_stream(substream, dai);
+	if (IS_ERR(sdw_stream)) {
+		dev_err(dai->dev, "%s no stream found for DAI %s id %d\n",
+			__func__, dai->name, dai->id);
+		return PTR_ERR(sdw_stream);
+	}
 
 	if (!sdw_stream)
 		return -EINVAL;
@@ -1690,7 +1718,7 @@ static int rt712_sdca_pcm_hw_params(struct snd_pcm_substream *substream,
 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
 		if (dai->id == RT712_AIF1)
 			port = 1;
-		else if (dai->id == RT712_AIF2)
+		else if (dai->id == RT712_AIF2 || dai->id == RT712_AIF4)
 			port = 3;
 		else
 			return -EINVAL;
@@ -1705,6 +1733,9 @@ static int rt712_sdca_pcm_hw_params(struct snd_pcm_substream *substream,
 
 	/* SoundWire specific configuration */
 	snd_sdw_params_to_config(substream, params, &stream_config, &port_config);
+
+	if (dai->id == RT712_AIF4)
+		stream_config.transport_type = SDW_TRANSPORT_PERIPHERAL_PERIPHERAL;
 	port_config.num = port;
 
 	retval = sdw_stream_add_slave(rt712->slave, &stream_config,
@@ -1751,6 +1782,7 @@ static int rt712_sdca_pcm_hw_params(struct snd_pcm_substream *substream,
 			sampling_rate);
 		break;
 	case RT712_AIF2:
+	case RT712_AIF4:
 		regmap_write(rt712->regmap,
 			SDW_SDCA_CTL(FUNC_NUM_AMP, RT712_SDCA_ENT_CS31, RT712_SDCA_CTL_SAMPLE_FREQ_INDEX, 0),
 			sampling_rate);
@@ -1776,8 +1808,7 @@ static int rt712_sdca_pcm_hw_free(struct snd_pcm_substream *substream,
 {
 	struct snd_soc_component *component = dai->component;
 	struct rt712_sdca_priv *rt712 = snd_soc_component_get_drvdata(component);
-	struct sdw_stream_runtime *sdw_stream =
-		snd_soc_dai_get_dma_data(dai, substream);
+	struct sdw_stream_runtime *sdw_stream = rt712_sdca_get_sdw_stream(substream, dai);
 
 	if (!rt712->slave)
 		return -EINVAL;
@@ -1824,6 +1855,18 @@ static struct snd_soc_dai_driver rt712_sdca_dai[] = {
 		.playback = {
 			.stream_name = "DP3 Playback",
 			.channels_min = 1,
+			.channels_max = 2,
+			.rates = RT712_STEREO_RATES,
+			.formats = RT712_FORMATS,
+		},
+		.ops = &rt712_sdca_ops,
+	},
+	{
+		.name = "rt712-sdca-aif4",
+		.id = RT712_AIF4,
+		.playback = {
+			.stream_name = "DP3 Comp-In",
+			.channels_min = 2,
 			.channels_max = 2,
 			.rates = RT712_STEREO_RATES,
 			.formats = RT712_FORMATS,
