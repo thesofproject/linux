@@ -170,6 +170,9 @@ static inline void sof_unregister_ipc_kernel_injector(struct snd_sof_dev *sdev) 
 #if IS_ENABLED(CONFIG_SND_SOC_SOF_DEBUG_FW_GDB)
 static int sof_register_fw_gdb(struct snd_sof_dev *sdev)
 {
+	if (sdev->pdata->ipc_type != SOF_IPC_TYPE_4)
+		return 0;
+
 	return sof_client_dev_register(sdev, "fw_gdb", 0, NULL, 0);
 }
 
