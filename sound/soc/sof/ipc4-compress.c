@@ -416,7 +416,7 @@ static int sof_ipc4_compr_set_params(struct snd_soc_component *component,
 	{
 		struct snd_dec_flac *dec_flac = &params->codec.options.flac_d;
 
-		if (dec_flac->sample_size == 16)
+		if (dec_flac->sample_size <= 16)
 			snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
 		else
 			snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S32_LE);

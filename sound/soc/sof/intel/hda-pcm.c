@@ -179,7 +179,7 @@ int hda_dsp_compr_hw_params(struct snd_sof_dev *sdev,
 	{
 		struct snd_dec_flac *dec_flac = &params->codec.options.flac_d;
 
-		if (dec_flac->sample_size == 16)
+		if (dec_flac->sample_size <= 16)
 			bps = snd_pcm_format_physical_width(SNDRV_PCM_FORMAT_S16_LE);
 		else
 			bps = snd_pcm_format_physical_width(SNDRV_PCM_FORMAT_S32_LE);
