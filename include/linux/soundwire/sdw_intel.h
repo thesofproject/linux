@@ -404,6 +404,8 @@ struct sdw_intel;
  * @shim_wake: enable/disable in-band wake management
  * @pre_bank_switch: helper for bus management
  * @post_bank_switch: helper for bus management
+ * @sync_arm_unlocked: helper for multi-link synchronization -
+ * shim_lock is assumed to be locked at higher level
  * @sync_arm: helper for multi-link synchronization
  * @sync_go_unlocked: helper for multi-link synchronization -
  * shim_lock is assumed to be locked at higher level
@@ -435,6 +437,7 @@ struct sdw_intel_hw_ops {
 	int (*pre_bank_switch)(struct sdw_intel *sdw);
 	int (*post_bank_switch)(struct sdw_intel *sdw);
 
+	void (*sync_arm_unlocked)(struct sdw_intel *sdw);
 	void (*sync_arm)(struct sdw_intel *sdw);
 	int (*sync_go_unlocked)(struct sdw_intel *sdw);
 	int (*sync_go)(struct sdw_intel *sdw);

@@ -497,17 +497,22 @@ static int intel_link_power_down(struct sdw_intel *sdw)
 	return ret;
 }
 
-static void intel_shim_sync_arm(struct sdw_intel *sdw)
+static void intel_shim_sync_arm_unlocked(struct sdw_intel *sdw)
 {
 	void __iomem *shim = sdw->link_res->shim;
 	u32 sync_reg;
-
-	mutex_lock(sdw->link_res->shim_lock);
 
 	/* update SYNC register */
 	sync_reg = intel_readl(shim, SDW_SHIM_SYNC);
 	sync_reg |= (SDW_SHIM_SYNC_CMDSYNC << sdw->instance);
 	intel_writel(shim, SDW_SHIM_SYNC, sync_reg);
+}
+
+static void intel_shim_sync_arm(struct sdw_intel *sdw)
+{
+	mutex_lock(sdw->link_res->shim_lock);
+
+	intel_shim_sync_arm_unlocked(sdw);
 
 	mutex_unlock(sdw->link_res->shim_lock);
 }
@@ -1088,6 +1093,7 @@ const struct sdw_intel_hw_ops sdw_intel_cnl_hw_ops = {
 	.pre_bank_switch = intel_pre_bank_switch,
 	.post_bank_switch = intel_post_bank_switch,
 
+	.sync_arm_unlocked = intel_shim_sync_arm_unlocked,
 	.sync_arm = intel_shim_sync_arm,
 	.sync_go_unlocked = intel_shim_sync_go_unlocked,
 	.sync_go = intel_shim_sync_go,
