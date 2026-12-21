@@ -460,6 +460,15 @@ static void intel_shim_vs_init(struct sdw_intel *sdw)
 	dodse2 = intel_prop->dodse2;
 	clds = intel_prop->clds;
 	clss = intel_prop->clss;
+	/*
+	 * On ACE3.x and later, CLDS only takes effect when CLDE is set.
+	 * Always enable CLDE and CLSS so that the CLDS value from ACPI is
+	 * applied.
+	 */
+	if (sdw->link_res->sdw_clk_loopback) {
+		clde = 1;
+		clss = 1;
+	}
 	doaise = intel_prop->doaise;
 	doais = intel_prop->doais;
 	dodse = intel_prop->dodse;
