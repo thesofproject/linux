@@ -431,6 +431,41 @@ static int sof_setup_pipeline_connections(struct snd_sof_dev *sdev,
 	return 0;
 }
 
+/*
+ * Check if the widget is in the DAPM widget list of another PCM stream. The list is
+ * created in hw_params, when the widgets in it are prepared, and freed in hw_free after
+ * they are unprepared. A stream that is in between hw_params and prepare depends on the
+ * prepared state of its widgets even though it has not set them up yet, so the widgets
+ * shared with it must not be unprepared. Lists of streams in the opposite direction of
+ * the widget's pipeline are ignored, as those streams do not prepare the widget.
+ */
+static bool sof_widget_in_other_pcm_list(struct snd_sof_dev *sdev,
+					 struct snd_soc_dapm_widget *widget,
+					 struct snd_soc_dapm_widget_list *list)
+{
+	struct snd_sof_widget *swidget = widget->dobj.private;
+	struct snd_sof_pcm *spcm;
+	int dir;
+
+	list_for_each_entry(spcm, &sdev->pcm_list, list) {
+		for_each_pcm_streams(dir) {
+			struct snd_soc_dapm_widget_list *other = spcm->stream[dir].list;
+
+			if (!other || other == list)
+				continue;
+
+			if (swidget && swidget->spipe && swidget->spipe->direction_valid &&
+			    !sof_widget_in_same_direction(swidget, dir))
+				continue;
+
+			if (widget_in_list(other, widget))
+				return true;
+		}
+	}
+
+	return false;
+}
+
 static void
 sof_unprepare_widgets_in_path(struct snd_sof_dev *sdev, struct snd_soc_dapm_widget *widget,
 			      struct snd_soc_dapm_widget_list *list, int dir)
@@ -450,8 +485,12 @@ sof_unprepare_widgets_in_path(struct snd_sof_dev *sdev, struct snd_soc_dapm_widg
 	    !sof_widget_in_same_direction(swidget, dir))
 		return;
 
-	/* skip widgets in use, those already unprepared or aggregated DAIs */
-	if (!swidget->prepared || swidget->use_count > 0 || is_aggregated_dai(swidget))
+	/*
+	 * skip widgets in use, those already unprepared, aggregated DAIs and those
+	 * still needed by another PCM stream
+	 */
+	if (!swidget->prepared || swidget->use_count > 0 || is_aggregated_dai(swidget) ||
+	    sof_widget_in_other_pcm_list(sdev, widget, list))
 		goto sink_unprepare;
 
 	widget_ops = tplg_ops ? tplg_ops->widget : NULL;
@@ -531,7 +570,8 @@ sink_prepare:
 			if (ret < 0) {
 				/* unprepare the source widget */
 				if (widget_ops[widget->id].ipc_unprepare &&
-				    swidget && swidget->prepared && swidget->use_count == 0) {
+				    swidget && swidget->prepared && swidget->use_count == 0 &&
+				    !sof_widget_in_other_pcm_list(sdev, widget, list)) {
 					widget_ops[widget->id].ipc_unprepare(swidget);
 					swidget->prepared = false;
 				}
