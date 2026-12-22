@@ -197,6 +197,10 @@ static int hda_sdw_probe(struct snd_sof_dev *sdev)
 		/* ACE3+ supports microphone privacy */
 		if (chip->hw_ip_version >= SOF_INTEL_ACE_3_0)
 			res.mic_privacy = true;
+
+		/* ACE3+ supports programmable clock loopback delay */
+		if (chip->hw_ip_version >= SOF_INTEL_ACE_3_0)
+			res.sdw_clk_loopback = true;
 	}
 	res.irq = sdev->ipc_irq;
 	res.handle = hdev->info.handle;
