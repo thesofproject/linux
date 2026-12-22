@@ -269,8 +269,7 @@ static ssize_t sof_probes_dfs_points_read(struct file *file, char __user *to,
 		}
 	}
 
-	ret = simple_read_from_buffer(to, count, ppos, buf, strlen(buf));
-
+	ret = 0;
 	kfree(desc);
 
 pm_error:
@@ -278,6 +277,9 @@ pm_error:
 
 exit:
 	mutex_unlock(&priv->lock);
+	/* copy to userspace without holding the lock */
+	if (!ret)
+		ret = simple_read_from_buffer(to, count, ppos, buf, strlen(buf));
 	kfree(buf);
 	return ret;
 }
