@@ -30,6 +30,14 @@
  */
 #define SOC_SDW_SIDECAR_AMPS		BIT(16)
 #define SOC_SDW_CODEC_MIC		BIT(17)
+/*
+ * Unlike the sidecar amps, which are not on the SoundWire bus the companion amps are SoundWire
+ * peripherals. They get their audio data from another SoundWire peripheral (the main amp) over
+ * the SoundWire bus instead of from the host, so a codec-to-codec dai link is created between
+ * the main amp and the companion amps.
+ */
+/* BIT 18:21 is used by SOF_SSP_BT_OFFLOAD which are defined in sof_sdw_common.h */
+#define SOC_SDW_COMPANION_AMPS		BIT(22)
 
 #define SOC_SDW_UNUSED_DAI_ID		-1
 #define SOC_SDW_JACK_OUT_DAI_ID		0
@@ -54,6 +62,8 @@ struct asoc_sdw_mc_private {
 	void *private;
 	unsigned long mc_quirk;
 	int codec_info_list_count;
+	struct asoc_sdw_companion_amp_endpoint *comp_ends;
+	int num_comp_ends;
 };
 
 struct asoc_sdw_dai_info {
@@ -128,6 +138,11 @@ struct asoc_sdw_dailink {
 	struct list_head endpoints;
 };
 
+struct asoc_sdw_companion_amp_endpoint {
+	struct asoc_sdw_endpoint *main_amp;
+	struct list_head comp_ends;
+};
+
 extern struct asoc_sdw_codec_info codec_info_list[];
 int asoc_sdw_get_codec_info_list_count(void);
 
@@ -139,6 +154,15 @@ int asoc_sdw_hw_params(struct snd_pcm_substream *substream,
 		       struct snd_pcm_hw_params *params);
 int asoc_sdw_hw_free(struct snd_pcm_substream *substream);
 void asoc_sdw_shutdown(struct snd_pcm_substream *substream);
+
+void *asoc_sdw_c_amp_get_sdw_stream(struct snd_soc_dai *dai, int direction);
+
+int asoc_sdw_c_amp_link_startup(struct snd_pcm_substream *substream);
+int asoc_sdw_c_amp_link_hw_params(struct snd_pcm_substream *substream,
+				  struct snd_pcm_hw_params *params);
+int asoc_sdw_c_amp_link_hw_free(struct snd_pcm_substream *substream);
+int asoc_sdw_c_amp_link_prepare(struct snd_pcm_substream *substream);
+void asoc_sdw_c_amp_link_shutdown(struct snd_pcm_substream *substream);
 
 const char *asoc_sdw_get_codec_name(struct device *dev,
 				    const struct asoc_sdw_dai_info *dai_info,
@@ -176,7 +200,7 @@ int asoc_sdw_init_simple_dai_link(struct device *dev, struct snd_soc_dai_link *d
 				  const struct snd_soc_ops *ops);
 
 int asoc_sdw_count_sdw_endpoints(struct snd_soc_card *card,
-				 int *num_devs, int *num_ends, int *num_aux);
+				 int *num_devs, int *num_ends, int *num_aux, int *num_comp_amps);
 
 struct asoc_sdw_dailink *asoc_sdw_find_dailink(struct asoc_sdw_dailink *dailinks,
 					       const struct snd_soc_acpi_endpoint *new);
@@ -187,6 +211,7 @@ int asoc_sdw_parse_sdw_endpoints(struct device *dev,
 				 struct snd_soc_aux_dev *soc_aux,
 				 struct asoc_sdw_dailink *soc_dais,
 				 struct asoc_sdw_endpoint *soc_ends,
+				 struct asoc_sdw_companion_amp_endpoint *comp_ends,
 				 int *num_devs);
 
 int asoc_sdw_rtd_init(struct snd_soc_pcm_runtime *rtd);
