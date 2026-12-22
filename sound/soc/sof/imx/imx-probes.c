@@ -161,10 +161,7 @@ static int imx_probes_compr_set_params(struct sof_client_dev *cdev,
 	struct sof_probes_priv *priv = cdev->data;
 	struct imx_probes_stream *s = &imx_stream;
 
-	/* a ring from a PROBE_INIT that timed out may still be written: close the stream first */
-	if (s->vaddr)
-		return -EBUSY;
-
+	/* drop the ring of a previous failed attempt */
 	imx_probes_free_buf(s);
 
 	s->dev = sof_client_get_dma_dev(cdev);

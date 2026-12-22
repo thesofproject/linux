@@ -79,6 +79,11 @@ static int sof_probes_compr_shutdown(struct snd_compr_stream *cstream,
 	int i, ret;
 
 	mutex_lock(&priv->lock);
+	priv->teardown_failed = false;
+
+	/* nothing to tear down if PROBE_INIT was never sent */
+	if (!priv->init_sent)
+		goto unlock;
 
 	/* disconnect all probe points */
 	ret = ipc->points_info(cdev, &desc, &num_desc,
@@ -98,7 +103,9 @@ exit:
 		dev_err(dai->dev, "Failed to deinit probe: %d\n", ret);
 	/* the host ring may still be written by firmware if deinit failed */
 	priv->teardown_failed = ret < 0;
+	priv->init_sent = false;
 
+unlock:
 	priv->extractor_stream_tag = SOF_PROBES_INVALID_NODE_ID;
 	mutex_unlock(&priv->lock);
 
@@ -121,6 +128,13 @@ static int sof_probes_compr_set_params(struct snd_compr_stream *cstream,
 	const struct sof_probes_ipc_ops *ipc = priv->ipc_ops;
 	int ret;
 
+	/* a PROBE_INIT that timed out may still be active: close the stream first */
+	if (priv->init_sent)
+		return -EBUSY;
+
+	/* drop the buffer of a previous failed attempt, its DMA never started */
+	snd_compr_free_pages(cstream);
+
 	cstream->dma_buffer.dev.type = SNDRV_DMA_TYPE_DEV_SG;
 	cstream->dma_buffer.dev.dev = sof_client_get_dma_dev(cdev);
 	ret = snd_compr_malloc_pages(cstream, rtd->buffer_size);
@@ -129,24 +143,23 @@ static int sof_probes_compr_set_params(struct snd_compr_stream *cstream,
 
 	ret = ops->set_params(cdev, cstream, params, dai);
 	if (ret)
-		goto free_pages;
+		return ret;
 
 	ret = sof_client_boot_dsp(cdev);
 	if (ret)
-		goto free_pages;
+		return ret;
 
+	mutex_lock(&priv->lock);
 	ret = ipc->init(cdev, priv->extractor_stream_tag, rtd->dma_bytes);
+	/* a PROBE_INIT that timed out may still have reached the firmware */
+	priv->init_sent = ret >= 0 || ret == -ETIMEDOUT;
+	mutex_unlock(&priv->lock);
 	if (ret < 0) {
 		dev_err(dai->dev, "Failed to init probe: %d\n", ret);
-		goto free_pages;
+		return ret;
 	}
 
 	return 0;
-
-free_pages:
-	/* a retried SET_PARAMS allocates new pages and would leak these */
-	snd_compr_free_pages(cstream);
-	return ret;
 }
 
 static int sof_probes_compr_trigger(struct snd_compr_stream *cstream, int cmd,
@@ -232,7 +245,7 @@ static ssize_t sof_probes_dfs_points_read(struct file *file, char __user *to,
 
 	mutex_lock(&priv->lock);
 
-	if (priv->extractor_stream_tag == SOF_PROBES_INVALID_NODE_ID) {
+	if (!priv->init_sent) {
 		dev_warn(dev, "no extractor stream running\n");
 		ret = -ENOENT;
 		goto exit;
@@ -328,7 +341,7 @@ sof_probes_dfs_points_write(struct file *file, const char __user *from,
 
 	mutex_lock(&priv->lock);
 
-	if (priv->extractor_stream_tag == SOF_PROBES_INVALID_NODE_ID) {
+	if (!priv->init_sent) {
 		dev_warn(dev, "no extractor stream running\n");
 		ret = -ENOENT;
 		goto unlock;
@@ -390,7 +403,7 @@ sof_probes_dfs_points_remove_write(struct file *file, const char __user *from,
 
 	mutex_lock(&priv->lock);
 
-	if (priv->extractor_stream_tag == SOF_PROBES_INVALID_NODE_ID) {
+	if (!priv->init_sent) {
 		dev_warn(dev, "no extractor stream running\n");
 		ret = -ENOENT;
 		goto unlock;
