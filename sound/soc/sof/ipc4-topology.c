@@ -3542,6 +3542,11 @@ static int sof_ipc4_widget_setup(struct snd_sof_dev *sdev, struct snd_sof_widget
 
 		ipc_size = ipc4_copier->ipc_config_size;
 		ipc_data = ipc4_copier->ipc_config_data;
+		if (!ipc_data) {
+			dev_err(sdev->dev, "%s: copier %s is not prepared\n", __func__,
+				swidget->widget->name);
+			return -EINVAL;
+		}
 
 		/*
 		 * Refresh copier_data in ipc_config_data for host copiers.
@@ -3570,6 +3575,11 @@ static int sof_ipc4_widget_setup(struct snd_sof_dev *sdev, struct snd_sof_widget
 
 		ipc_size = ipc4_copier->ipc_config_size;
 		ipc_data = ipc4_copier->ipc_config_data;
+		if (!ipc_data) {
+			dev_err(sdev->dev, "%s: copier %s is not prepared\n", __func__,
+				swidget->widget->name);
+			return -EINVAL;
+		}
 
 		/*
 		 * Refresh copier_data and dma_config_tlv in ipc_config_data.
