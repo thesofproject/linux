@@ -13,6 +13,10 @@
 #define EXCEPT_MAX_HDR_SIZE	0x400
 #define IMX8_STACK_DUMP_SIZE 32
 
+#define IMX_IPC4_HDR_SIZE	8
+
+#define IMX_MAN4_FW_HDR_OFFSET	48
+
 /* chip_info refers to the data stored in struct sof_dev_desc's chip_info */
 #define get_chip_info(sdev)\
 	((const struct imx_chip_info *)((sdev)->pdata->desc->chip_info))
@@ -42,6 +46,29 @@ static struct sof_dev_desc sof_of_##mach_name##_desc = {		\
 	},								\
 	.default_fw_filename = {					\
 		[SOF_IPC_TYPE_3] = "sof-" #mach_name ".ri",		\
+	},								\
+	.ops = mach_ops,						\
+	.ops_init = mach_ops_init,					\
+}
+
+#define IMX_SOF_DEV_DESC_IPC4(mach_name, of_machs,			\
+			      mach_chip_info, mach_ops, mach_ops_init)	\
+static struct sof_dev_desc sof_of_##mach_name##_desc = {		\
+	.of_machines = of_machs,					\
+	.chip_info = mach_chip_info,					\
+	.ipc_supported_mask = BIT(SOF_IPC_TYPE_3) | BIT(SOF_IPC_TYPE_4),	\
+	.ipc_default = SOF_IPC_TYPE_3,					\
+	.default_fw_path = {						\
+		[SOF_IPC_TYPE_3] = "imx/sof",				\
+		[SOF_IPC_TYPE_4] = "imx/sof-ipc4",			\
+	},								\
+	.default_tplg_path = {						\
+		[SOF_IPC_TYPE_3] = "imx/sof-tplg",			\
+		[SOF_IPC_TYPE_4] = "imx/sof-ipc4-tplg",			\
+	},								\
+	.default_fw_filename = {					\
+		[SOF_IPC_TYPE_3] = "sof-" #mach_name ".ri",		\
+		[SOF_IPC_TYPE_4] = "sof-" #mach_name ".ri",		\
 	},								\
 	.ops = mach_ops,						\
 	.ops_init = mach_ops_init,					\
@@ -77,6 +104,10 @@ struct imx_ipc_info {
 	int boot_mbox_offset;
 	/* offset to region at which the mailboxes start */
 	int window_offset;
+	int ipc4_inbox_offset;		/* DSP -> host message box */
+	int ipc4_outbox_offset;		/* host -> DSP message box */
+	int ipc4_debug_offset;
+	int ipc4_fw_regs_offset;	/* struct sof_ipc4_fw_registers */
 };
 
 struct imx_chip_ops {
@@ -115,6 +146,7 @@ struct imx_common_data {
 	/* core may have no PDs */
 	struct dev_pm_domain_list *pd_list;
 	void *chip_pdata;
+	resource_size_t bar_size[SND_SOF_BARS];
 };
 
 static inline int imx_chip_core_kick(struct snd_sof_dev *sdev)
@@ -168,5 +200,6 @@ extern const struct snd_sof_dsp_ops sof_imx_ops;
 
 int imx_probes_register(struct snd_sof_dev *sdev);
 void imx_probes_unregister(struct snd_sof_dev *sdev);
+int imx_ipc4_init_data(struct snd_sof_dev *sdev);
 
 #endif
