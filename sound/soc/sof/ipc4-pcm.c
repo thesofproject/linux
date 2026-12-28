@@ -792,6 +792,35 @@ static int sof_ipc4_pcm_dai_link_fixup_channels(struct snd_sof_dev *sdev,
 	return 0;
 }
 
+/*
+ * The BE hw_params fixup is not told the stream direction. Find it using
+ * the same test dpcm_be_dai_hw_params() uses to pick the BEs to update.
+ * Return -EINVAL if no direction, or both directions, match.
+ */
+static int sof_ipc4_pcm_dai_link_fixup_stream(struct snd_soc_pcm_runtime *rtd)
+{
+	struct snd_soc_dpcm *dpcm;
+	int stream = -EINVAL;
+	int dir;
+
+	for_each_pcm_streams(dir) {
+		for_each_dpcm_fe(rtd, dir, dpcm) {
+			enum snd_soc_dpcm_update update = dpcm->fe->dpcm[dir].runtime_update;
+
+			if (update == SND_SOC_DPCM_UPDATE_FE ||
+			    (update == SND_SOC_DPCM_UPDATE_BE && rtd->dpcm[dir].runtime_update)) {
+				if (stream >= 0)
+					return -EINVAL;
+
+				stream = dir;
+				break;
+			}
+		}
+	}
+
+	return stream;
+}
+
 static int sof_ipc4_pcm_dai_link_fixup(struct snd_soc_pcm_runtime *rtd,
 				       struct snd_pcm_hw_params *params)
 {
@@ -804,7 +833,7 @@ static int sof_ipc4_pcm_dai_link_fixup(struct snd_soc_pcm_runtime *rtd,
 	struct sof_ipc4_copier *ipc4_copier;
 	bool single_bitdepth = false;
 	u32 valid_bits = 0;
-	int dir, ret;
+	int dir, stream, ret;
 
 	if (!dai) {
 		dev_err(component->dev, "%s: No DAI found with name %s\n", __func__,
@@ -819,19 +848,35 @@ static int sof_ipc4_pcm_dai_link_fixup(struct snd_soc_pcm_runtime *rtd,
 		return -EINVAL;
 	}
 
+	stream = sof_ipc4_pcm_dai_link_fixup_stream(rtd);
+
 	for_each_pcm_streams(dir) {
 		struct snd_soc_dapm_widget *w = snd_soc_dai_get_widget(cpu_dai, dir);
 
+		if (stream >= 0 && dir != stream)
+			continue;
+
 		if (w) {
-			struct sof_ipc4_available_audio_format *available_fmt =
-				&ipc4_copier->available_fmt;
+			struct sof_ipc4_available_audio_format *available_fmt;
 			struct snd_sof_widget *swidget = w->dobj.private;
 			struct snd_sof_widget *pipe_widget = swidget->spipe->pipe_widget;
 			struct sof_ipc4_pipeline *pipeline = pipe_widget->private;
+			struct snd_sof_dai *stream_dai = swidget->private;
 
 			/* Chain DMA does not use copiers, so no fixup needed */
 			if (pipeline->use_chain_dma)
 				return 0;
+
+			/*
+			 * The playback and capture DAI widgets of a link have
+			 * their own copiers, but share the DAI link name used
+			 * in the DAI lookup above. Use the copier of the stream
+			 * being configured, if known.
+			 */
+			if (dir == stream && stream_dai->private)
+				ipc4_copier = stream_dai->private;
+
+			available_fmt = &ipc4_copier->available_fmt;
 
 			if (dir == SNDRV_PCM_STREAM_PLAYBACK) {
 				if (sof_ipc4_copier_is_single_bitdepth(sdev,
