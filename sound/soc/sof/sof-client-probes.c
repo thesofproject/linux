@@ -129,24 +129,19 @@ static int sof_probes_compr_set_params(struct snd_compr_stream *cstream,
 
 	ret = ops->set_params(cdev, cstream, params, dai);
 	if (ret)
-		goto free_pages;
+		return ret;
 
 	ret = sof_client_boot_dsp(cdev);
 	if (ret)
-		goto free_pages;
+		return ret;
 
 	ret = ipc->init(cdev, priv->extractor_stream_tag, rtd->dma_bytes);
 	if (ret < 0) {
 		dev_err(dai->dev, "Failed to init probe: %d\n", ret);
-		goto free_pages;
+		return ret;
 	}
 
 	return 0;
-
-free_pages:
-	/* a retried SET_PARAMS allocates new pages and would leak these */
-	snd_compr_free_pages(cstream);
-	return ret;
 }
 
 static int sof_probes_compr_trigger(struct snd_compr_stream *cstream, int cmd,
