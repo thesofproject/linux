@@ -3,7 +3,7 @@
 /*
  * Author: Ștefan Ghețu <stefan.ghetu@nxp.com>
  *
- * Probes support for audio DSP on i.MX8
+ * Probes support for audio DSP on i.MX
  */
 
 #include <linux/dma-mapping.h>
@@ -257,10 +257,15 @@ int imx_probes_register(struct snd_sof_dev *sdev)
 	return sof_client_dev_register(sdev, "imx-probes", 0, &imx_probes_ops,
 				       sizeof(imx_probes_ops));
 }
+EXPORT_SYMBOL_GPL(imx_probes_register);
 
 void imx_probes_unregister(struct snd_sof_dev *sdev)
 {
 	sof_client_dev_unregister(sdev, "imx-probes", 0);
 }
+EXPORT_SYMBOL_GPL(imx_probes_unregister);
 
+MODULE_LICENSE("Dual BSD/GPL");
+MODULE_DESCRIPTION("SOF probes client for i.MX platforms");
+MODULE_AUTHOR("Ștefan Ghețu <stefan.ghetu@nxp.com>");
 MODULE_IMPORT_NS("SND_SOC_SOF_CLIENT");

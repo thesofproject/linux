@@ -468,6 +468,9 @@ const struct snd_sof_dsp_ops sof_imx_ops = {
 
 	.set_power_state = imx_set_power_state,
 
+	.register_ipc_clients = imx_probes_register,
+	.unregister_ipc_clients = imx_probes_unregister,
+
 	.hw_info = SNDRV_PCM_INFO_MMAP |
 		SNDRV_PCM_INFO_MMAP_VALID |
 		SNDRV_PCM_INFO_INTERLEAVED |
