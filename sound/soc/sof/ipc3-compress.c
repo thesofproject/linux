@@ -74,6 +74,7 @@ static int sof_ipc3_compr_free(struct snd_soc_component *component,
 
 	cancel_work_sync(&spcm->stream[cstream->direction].period_elapsed_work);
 	spcm->stream[cstream->direction].cstream = NULL;
+	snd_compr_free_pages(cstream);
 	kfree(sstream);
 
 	return ret;
@@ -130,6 +131,7 @@ static int sof_ipc3_compr_set_params(struct snd_soc_component *component,
 
 	cstream->dma_buffer.dev.type = SNDRV_DMA_TYPE_DEV_SG;
 	cstream->dma_buffer.dev.dev = sdev->dev;
+	snd_compr_free_pages(cstream);
 	ret = snd_compr_malloc_pages(cstream, crtd->buffer_size);
 	if (ret < 0)
 		goto out;
