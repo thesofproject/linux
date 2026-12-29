@@ -4201,7 +4201,8 @@ static int sof_ipc4_parse_manifest(struct snd_soc_component *scomp, int index,
 
 			tplg_nhlt->from_acpi = false;
 
-			list_add(&tplg_nhlt->list, &ipc4_data->nhlt_list);
+			/* Keep the BIOS NHLT at the head of the list */
+			list_add_tail(&tplg_nhlt->list, &ipc4_data->nhlt_list);
 
 			break;
 		default:
