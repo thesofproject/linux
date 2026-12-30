@@ -10,6 +10,7 @@
 #include <linux/device.h>
 #include <linux/dmi.h>
 #include <linux/module.h>
+#include <linux/property.h>
 #include <linux/soundwire/sdw.h>
 #include <linux/soundwire/sdw_type.h>
 #include <linux/soundwire/sdw_registers.h>
@@ -26,6 +27,9 @@
 #include <sound/jack.h>
 #include <sound/sdca_asoc.h>
 #include "es9356.h"
+
+#define ES9356_JD_INVERTED_PROP		"everest,jack-detect-inverted"
+#define ES9356_HP_TYPE_JD_INVERT	BIT(4)
 
 /*
  * The DAI stream capabilities were never filled in. snd_soc_runtime_calc_hw()
@@ -842,10 +846,8 @@ static int es9356_register_init(struct es9356_sdw_priv *es9356)
 	regmap_write(es9356->regmap, ES9356_ADC_AMIC_CTL, 0x05);
 	regmap_write(es9356->regmap, ES9356_STATE, 0x0e);
 	regmap_write(es9356->regmap, ES9356_CSM_RESET, 0x00);
-	/* The MECHREVO WUJIE 14SAG uses inverted jack detection. */
-	if (dmi_match(DMI_SYS_VENDOR, "MECHREVO") &&
-	    dmi_match(DMI_BOARD_NAME, "WUJIE Series-U4GPLNAV"))
-		regmap_write(es9356->regmap, ES9356_HP_TYPE, 0x08 | BIT(4));
+	if (device_property_read_bool(&es9356->slave->dev, ES9356_JD_INVERTED_PROP))
+		regmap_write(es9356->regmap, ES9356_HP_TYPE, 0x08 | ES9356_HP_TYPE_JD_INVERT);
 	else
 		regmap_write(es9356->regmap, ES9356_HP_TYPE, 0x08);
 	regmap_write(es9356->regmap, ES9356_DAC_AUTOMUTE, 0x31);
@@ -955,6 +957,47 @@ static int es9356_sdw_update_status(struct sdw_slave *slave,
 	return es9356_sdca_io_init(&slave->dev, slave);
 }
 
+static const struct property_entry es9356_jd_inverted_props[] = {
+	PROPERTY_ENTRY_BOOL(ES9356_JD_INVERTED_PROP),
+	{ }
+};
+
+/* Platforms whose firmware does not describe the jack detection polarity */
+static const struct dmi_system_id es9356_quirk_table[] = {
+	{
+		/* MECHREVO WUJIE 14SAG */
+		.matches = {
+			DMI_EXACT_MATCH(DMI_SYS_VENDOR, "MECHREVO"),
+			DMI_EXACT_MATCH(DMI_BOARD_NAME, "WUJIE Series-U4GPLNAV"),
+		},
+		.driver_data = (void *)es9356_jd_inverted_props,
+	},
+	{ }
+};
+
+/*
+ * Vendor-specific properties are not part of the MIPI DisCo specification.
+ * Use the ones provided by the firmware, or fall back to the DMI quirk table.
+ */
+static int es9356_read_vendor_props(struct device *dev)
+{
+	const struct dmi_system_id *dmi_id;
+	int ret;
+
+	if (device_property_present(dev, ES9356_JD_INVERTED_PROP))
+		return 0;
+
+	dmi_id = dmi_first_match(es9356_quirk_table);
+	if (!dmi_id)
+		return 0;
+
+	ret = device_create_managed_software_node(dev, dmi_id->driver_data, NULL);
+	if (ret)
+		dev_err(dev, "failed to add quirk properties: %d\n", ret);
+
+	return ret;
+}
+
 static int es9356_sdw_read_prop(struct sdw_slave *slave)
 {
 	struct sdw_slave_prop *prop = &slave->prop;
@@ -1012,7 +1055,7 @@ static int es9356_sdw_read_prop(struct sdw_slave *slave)
 	/* wake-up event */
 	prop->wake_capable = 1;
 
-	return 0;
+	return es9356_read_vendor_props(&slave->dev);
 }
 
 static int es9356_sdw_interrupt_callback(struct sdw_slave *slave,
