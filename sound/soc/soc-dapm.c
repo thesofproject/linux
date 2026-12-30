@@ -36,6 +36,7 @@
 #include <sound/pcm.h>
 #include <sound/pcm_params.h>
 #include <sound/soc.h>
+#include <sound/soc-link.h>
 #include <sound/initval.h>
 #include "soc-internal.h"
 
@@ -4020,6 +4021,10 @@ static int dapm_dai_link_event_pre_pmu(struct snd_soc_dapm_widget *w,
 
 	substream->runtime = runtime;
 
+	ret = snd_soc_link_startup(substream);
+	if (ret < 0)
+		return ret;
+
 	substream->stream = SNDRV_PCM_STREAM_CAPTURE;
 	snd_soc_dapm_widget_for_each_source_path(w, path) {
 		source = path->source->priv;
@@ -4074,6 +4079,11 @@ static int dapm_dai_link_event_pre_pmu(struct snd_soc_dapm_widget *w,
 	hw_param_interval(params, SNDRV_PCM_HW_PARAM_CHANNELS)->max
 		= config->channels_max;
 
+	substream->stream = substream->pstr->stream;
+	ret = snd_soc_link_hw_params(substream, params);
+	if (ret < 0)
+		return ret;
+
 	substream->stream = SNDRV_PCM_STREAM_CAPTURE;
 	snd_soc_dapm_widget_for_each_source_path(w, path) {
 		source = path->source->priv;
@@ -4125,6 +4135,8 @@ static int dapm_dai_link_event(struct snd_soc_dapm_widget *w,
 		break;
 
 	case SND_SOC_DAPM_POST_PMU:
+		snd_soc_link_prepare(substream);
+
 		snd_soc_dapm_widget_for_each_source_path(w, path) {
 			source = path->source->priv;
 
@@ -4153,6 +4165,8 @@ static int dapm_dai_link_event(struct snd_soc_dapm_widget *w,
 			ret = 0;
 		}
 
+		snd_soc_link_hw_free(substream, 0);
+
 		substream->stream = SNDRV_PCM_STREAM_CAPTURE;
 		snd_soc_dapm_widget_for_each_source_path(w, path) {
 			source = path->source->priv;
@@ -4164,6 +4178,8 @@ static int dapm_dai_link_event(struct snd_soc_dapm_widget *w,
 			sink = path->sink->priv;
 			snd_soc_dai_hw_free(sink, substream, 0);
 		}
+
+		snd_soc_link_shutdown(substream, 0);
 
 		substream->stream = SNDRV_PCM_STREAM_CAPTURE;
 		snd_soc_dapm_widget_for_each_source_path(w, path) {
