@@ -255,6 +255,43 @@ int sof_widget_setup(struct snd_sof_dev *sdev, struct snd_sof_widget *swidget)
 }
 EXPORT_SYMBOL(sof_widget_setup);
 
+/* the FE releases this reference when it sets up or frees its widgets */
+int sof_be_widget_setup(struct snd_sof_dev *sdev, struct snd_sof_widget *swidget)
+{
+	int ret;
+
+	if (swidget->use_count || is_aggregated_dai(swidget))
+		return 0;
+
+	ret = sof_widget_setup(sdev, swidget);
+	if (ret < 0)
+		return ret;
+
+	swidget->be_setup = true;
+
+	return 0;
+}
+
+static int sof_be_widgets_put(struct snd_sof_dev *sdev, struct snd_soc_dapm_widget_list *list)
+{
+	struct snd_soc_dapm_widget *widget;
+	int i, err, ret = 0;
+
+	for_each_dapm_widgets(list, i, widget) {
+		struct snd_sof_widget *swidget = widget->dobj.private;
+
+		if (!swidget || !swidget->be_setup)
+			continue;
+
+		swidget->be_setup = false;
+		err = sof_widget_free(sdev, swidget);
+		if (err < 0)
+			ret = err;
+	}
+
+	return ret;
+}
+
 int sof_route_setup(struct snd_sof_dev *sdev, struct snd_soc_dapm_widget *wsource,
 		    struct snd_soc_dapm_widget *wsink)
 {
@@ -819,6 +856,7 @@ int sof_widget_list_setup(struct snd_sof_dev *sdev, struct snd_sof_pcm *spcm,
 	/* Set up is used to send the IPC to the DSP to create the widget */
 	ret = sof_walk_widgets_in_order(sdev, spcm, fe_params, platform_params,
 					dir, SOF_WIDGET_SETUP);
+	sof_be_widgets_put(sdev, list);
 	if (ret < 0) {
 		sof_walk_widgets_in_order(sdev, spcm, fe_params, platform_params,
 					  dir, SOF_WIDGET_UNPREPARE);
@@ -888,9 +926,12 @@ int sof_widget_list_free(struct snd_sof_dev *sdev, struct snd_sof_pcm *spcm, int
 	struct snd_soc_dapm_widget_list *list = spcm->stream[dir].list;
 	int ret;
 
-	/* nothing to free */
-	if (!list || !spcm->setup_done[dir])
+	if (!list)
 		return 0;
+
+	/* the FE was not prepared after the BE */
+	if (!spcm->setup_done[dir])
+		return sof_be_widgets_put(sdev, list);
 
 	/* send IPC to free widget in the DSP */
 	ret = sof_walk_widgets_in_order(sdev, spcm, NULL, NULL, dir, SOF_WIDGET_FREE);

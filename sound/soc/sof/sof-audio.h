@@ -444,6 +444,9 @@ struct snd_sof_widget {
 	 */
 	int use_count;
 
+	/* reference taken by the BE prepare, released once the FE has its own */
+	bool be_setup;
+
 	int core;
 	int id; /* id is the DAPM widget type */
 	/*
@@ -672,6 +675,7 @@ static inline void snd_sof_compr_init_elapsed_work(struct work_struct *work) { }
 
 /* DAI link fixup */
 int sof_pcm_dai_link_fixup(struct snd_soc_pcm_runtime *rtd, struct snd_pcm_hw_params *params);
+int sof_be_dai_prepare(struct snd_pcm_substream *substream, struct snd_soc_dai *dai);
 
 /* PM */
 bool snd_sof_stream_suspend_ignored(struct snd_sof_dev *sdev);
@@ -683,6 +687,7 @@ void sof_machine_unregister(struct snd_sof_dev *sdev, void *pdata);
 
 int sof_widget_setup(struct snd_sof_dev *sdev, struct snd_sof_widget *swidget);
 int sof_widget_free(struct snd_sof_dev *sdev, struct snd_sof_widget *swidget);
+int sof_be_widget_setup(struct snd_sof_dev *sdev, struct snd_sof_widget *swidget);
 int sof_route_setup(struct snd_sof_dev *sdev, struct snd_soc_dapm_widget *wsource,
 		    struct snd_soc_dapm_widget *wsink);
 
