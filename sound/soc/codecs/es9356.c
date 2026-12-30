@@ -972,6 +972,13 @@ static const struct dmi_system_id es9356_quirk_table[] = {
 		},
 		.driver_data = (void *)es9356_jd_inverted_props,
 	},
+	{
+		.matches = {
+			DMI_MATCH(DMI_SYS_VENDOR, "Acer"),
+			DMI_MATCH(DMI_PRODUCT_NAME, "Aspire 5  A514-55"),
+		},
+		.driver_data = (void *)es9356_jd_inverted_props,
+	},
 	{ }
 };
 
