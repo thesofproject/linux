@@ -366,6 +366,11 @@ static void sof_ipc4_resource_event_handler(struct snd_sof_dev *sdev,
 		dev_dbg(sdev->dev, "%s (%u), module_id %u, instance_id %u\n",
 			sof_ipc4_resource_type_str(data->resource_type),
 			data->resource_type, module_id, instance_id);
+
+		/* A processing error breaks a compressed stream */
+		if (data->event_type == SOF_IPC4_PROCESS_DATA_ERROR)
+			sof_ipc4_compr_process_error(sdev, module_id, instance_id,
+						     data->data.process_data_error.error_code);
 	} else if (data->resource_type != SOF_IPC4_INVALID_RESOURCE_TYPE) {
 		dev_dbg(sdev->dev, "%s (%u), id %u\n",
 			sof_ipc4_resource_type_str(data->resource_type),

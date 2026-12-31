@@ -101,6 +101,7 @@ static int sof_ipc4_compr_open(struct snd_soc_component *component,
 	spcm->prepared[dir] = false;
 	spcm->pending_stop[dir] = false;
 	spcm->compr_started[dir] = false;
+	WRITE_ONCE(spcm->compr_error[dir], false);
 
 	return 0;
 }
@@ -130,6 +131,16 @@ static int sof_ipc4_compr_stream_free(struct snd_sof_dev *sdev,
 	spcm->prepared[dir] = false;
 	spcm->pending_stop[dir] = false;
 	spcm->compr_started[dir] = false;
+	WRITE_ONCE(spcm->compr_error[dir], false);
+
+	/*
+	 * The cstream is used by the notification handlers without locking
+	 * (sof_ipc4_compr_drain_done() and sof_ipc4_compr_process_error()),
+	 * it is safe to clear it here as the pipelines have been reset with
+	 * hw_free (or they were not set up at all): the firmware cannot send
+	 * the reply to the reset while a notification is being handled and it
+	 * does not send notifications for a pipeline in reset state.
+	 */
 	spcm->stream[dir].cstream = NULL;
 
 	/* reset the DMA */
@@ -600,6 +611,18 @@ static int sof_ipc4_compr_trigger(struct snd_soc_component *component,
 		spcm->pending_stop[dir] = false;
 		break;
 	case SND_COMPR_TRIGGER_DRAIN:
+		/*
+		 * The core sets the DRAINING state before the trigger, pairs
+		 * with smp_mb() in sof_ipc4_compr_process_error(): either the
+		 * error is seen here or the notification sees the DRAINING
+		 * state and terminates the drain.
+		 */
+		smp_mb();
+		if (READ_ONCE(spcm->compr_error[dir])) {
+			spcm_dbg(spcm, dir, "Drain rejected due to processing error\n");
+			return -EPIPE;
+		}
+
 		spcm->pending_stop[dir] = true;
 		break;
 	case SND_COMPR_TRIGGER_PARTIAL_DRAIN:
@@ -632,6 +655,22 @@ static int sof_ipc4_compr_trigger(struct snd_soc_component *component,
 		spcm->compr_started[dir] = true;
 
 	return ret;
+}
+
+/*
+ * Report a processing error flagged by the firmware to the compress core. It
+ * is called from the copy and pointer callbacks, which are executed with the
+ * compressed device lock held, as required by snd_compr_stop_error().
+ */
+static bool sof_ipc4_compr_check_error(struct snd_sof_pcm *spcm,
+				       struct snd_compr_stream *cstream)
+{
+	if (!READ_ONCE(spcm->compr_error[cstream->direction]))
+		return false;
+
+	snd_compr_stop_error(cstream, SNDRV_PCM_STATE_XRUN);
+
+	return true;
 }
 
 static int sof_ipc4_compr_copy_playback(struct snd_soc_component *component,
@@ -682,7 +721,16 @@ static int sof_ipc4_compr_copy(struct snd_soc_component *component,
 			       struct snd_compr_stream *cstream,
 			       char __user *buf, size_t count)
 {
+	struct snd_soc_pcm_runtime *rtd = cstream->private_data;
 	struct snd_compr_runtime *crtd = cstream->runtime;
+	struct snd_sof_pcm *spcm;
+
+	spcm = snd_sof_find_spcm_dai(component, rtd);
+	if (!spcm)
+		return -EINVAL;
+
+	if (sof_ipc4_compr_check_error(spcm, cstream))
+		return -EIO;
 
 	if (count > crtd->buffer_size)
 		count = crtd->buffer_size;
@@ -709,6 +757,9 @@ static int sof_ipc4_compr_pointer(struct snd_soc_component *component,
 	spcm = snd_sof_find_spcm_dai(component, rtd);
 	if (!spcm)
 		return -EINVAL;
+
+	if (sof_ipc4_compr_check_error(spcm, cstream))
+		return -EIO;
 
 	params = &spcm->params[cstream->direction];
 
@@ -761,54 +812,94 @@ host_only:
 	return 0;
 }
 
-void sof_ipc4_compr_drain_done(struct snd_sof_dev *sdev, void *ipc_message)
+/* Find the compressed stream of the pipeline of a module */
+static struct snd_sof_pcm *sof_ipc4_compr_find_spcm(struct snd_sof_dev *sdev,
+						    u32 module_id, u32 instance_id,
+						    int *dir)
 {
-	struct sof_ipc4_msg *ipc4_msg = ipc_message;
-	struct sof_ipc4_notify_module_data *ndata = ipc4_msg->data_ptr;
 	struct snd_sof_widget *swidget, *host_swidget;
-	bool widget_found = false;
-	struct snd_sof_pcm *spcm;
-	int dir;
 
-	/* Find the swidget based on ndata->module_id and ndata->instance_id */
-	swidget = sof_ipc4_find_swidget_by_ids(sdev, ndata->module_id,
-					       ndata->instance_id);
-	if (!swidget) {
-		dev_err(sdev->dev, "%s: Failed to find widget for module %u.%u\n",
-			__func__, ndata->module_id, ndata->instance_id);
-		return;
-	}
-
-	if (!swidget->spipe || !swidget->spipe->pipe_widget)
-		return;
+	swidget = sof_ipc4_find_swidget_by_ids(sdev, module_id, instance_id);
+	if (!swidget || !swidget->spipe || !swidget->spipe->pipe_widget)
+		return NULL;
 
 	/* Find the swidget of the host copier on the same pipeline */
 	list_for_each_entry(host_swidget, &sdev->widget_list, list) {
 		if (WIDGET_IS_AIF(host_swidget->id) &&
-		    host_swidget->pipeline_id == swidget->pipeline_id) {
-			widget_found = true;
-			break;
-		}
+		    host_swidget->pipeline_id == swidget->pipeline_id)
+			return snd_sof_find_spcm_comp(sdev->component,
+						      host_swidget->comp_id, dir);
 	}
 
-	if (!widget_found) {
-		dev_err(sdev->dev, "%s: Host widget not found for pipeline: %s\n",
-			__func__, swidget->spipe->pipe_widget->widget->name);
-		return;
-	}
+	return NULL;
+}
 
-	/* Look up the spcm of the host copier */
-	spcm = snd_sof_find_spcm_comp(sdev->component, host_swidget->comp_id, &dir);
+void sof_ipc4_compr_drain_done(struct snd_sof_dev *sdev, void *ipc_message)
+{
+	struct sof_ipc4_msg *ipc4_msg = ipc_message;
+	struct sof_ipc4_notify_module_data *ndata = ipc4_msg->data_ptr;
+	struct snd_compr_stream *cstream;
+	struct snd_sof_pcm *spcm;
+	int dir;
+
+	spcm = sof_ipc4_compr_find_spcm(sdev, ndata->module_id, ndata->instance_id,
+					&dir);
 	if (!spcm) {
-		dev_err(sdev->dev, "%s: Stream cannot be found for %s\n", __func__,
-			host_swidget->widget->name);
+		dev_err(sdev->dev, "%s: Stream cannot be found for module %u.%u\n",
+			__func__, ndata->module_id, ndata->instance_id);
 		return;
 	}
 
 	spcm_dbg(spcm, dir, "Entry: EOS done\n");
 
-	if (spcm->stream[dir].cstream)
-		snd_compr_drain_notify(spcm->stream[dir].cstream);
+	cstream = spcm->stream[dir].cstream;
+	if (!cstream)
+		return;
+
+	/* Do not override the error state, the drain has been woken up already */
+	if (READ_ONCE(spcm->compr_error[dir]))
+		return;
+
+	snd_compr_drain_notify(cstream);
+}
+
+void sof_ipc4_compr_process_error(struct snd_sof_dev *sdev, u32 module_id,
+				  u32 instance_id, u32 error_code)
+{
+	struct snd_compr_stream *cstream;
+	struct snd_sof_pcm *spcm;
+	int dir;
+
+	spcm = sof_ipc4_compr_find_spcm(sdev, module_id, instance_id, &dir);
+	if (!spcm)
+		return;
+
+	cstream = spcm->stream[dir].cstream;
+	if (!cstream || READ_ONCE(spcm->compr_error[dir]))
+		return;
+
+	spcm_err(spcm, dir, "processing error %#x in module %u.%u, stopping the stream\n",
+		 error_code, module_id, instance_id);
+
+	/*
+	 * snd_compr_stop_error() needs the compressed device lock, the error is
+	 * reported from the copy and pointer callbacks after the wake up.
+	 */
+	WRITE_ONCE(spcm->compr_error[dir], true);
+
+	/*
+	 * The drain waiter is not querying the pointer, move the stream out of
+	 * draining in the same way as snd_compr_drain_notify() would do.
+	 *
+	 * Pairs with smp_mb() in the SND_COMPR_TRIGGER_DRAIN handling of
+	 * sof_ipc4_compr_trigger(): either the DRAINING state is seen here or
+	 * the drain trigger sees the error flag and fails.
+	 */
+	smp_mb();
+	if (cstream->runtime->state == SNDRV_PCM_STATE_DRAINING)
+		cstream->runtime->state = SNDRV_PCM_STATE_XRUN;
+
+	snd_compr_fragment_elapsed(cstream);
 }
 
 const struct snd_compress_ops sof_ipc4_compressed_ops = {
