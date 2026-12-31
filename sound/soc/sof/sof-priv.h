@@ -600,6 +600,8 @@ struct snd_sof_dev {
 
 	/* Intended power target of system suspend */
 	enum sof_system_suspend_state system_suspend_target;
+	/* streams are kept running, the DSP stays in D0 for the system suspend */
+	bool streams_kept_on_suspend;
 
 	/* DSP firmware boot */
 	wait_queue_head_t boot_wait;
@@ -653,6 +655,8 @@ struct snd_sof_dev {
 	struct list_head dai_list;
 	struct list_head dai_link_list;
 	struct list_head route_list;
+	/* DAPM widgets marked with ignore_suspend by sof_pcm_suspend_prepare() */
+	struct snd_soc_dapm_widget_list *ignore_suspend_widgets;
 	struct snd_soc_component *component;
 	u32 enabled_cores_mask; /* keep track of enabled cores */
 	bool led_present;

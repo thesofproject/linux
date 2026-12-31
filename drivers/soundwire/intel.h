@@ -78,6 +78,7 @@ struct sdw_intel {
 	struct sdw_intel_link_res *link_res;
 	bool startup_done;
 	struct sdw_intel_bpt bpt_ctx;
+	bool bus_kept_active;
 #ifdef CONFIG_DEBUG_FS
 	struct dentry *debugfs;
 #endif
