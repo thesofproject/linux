@@ -335,6 +335,7 @@ struct sdw_intel_ctx {
  * @alh_base: sdw alh base.
  * @ext: extended HDaudio link support
  * @mic_privacy: ACE version supports microphone privacy
+ * @sdw_clk_loopback: ACE version supports programmable clock loopback delay
  * @hbus: hdac_bus pointer, needed for power management
  * @eml_lock: mutex protecting shared registers in the HDaudio multi-link
  * space
@@ -354,6 +355,7 @@ struct sdw_intel_res {
 	u32 alh_base;
 	bool ext;
 	bool mic_privacy;
+	bool sdw_clk_loopback;
 	struct hdac_bus *hbus;
 	struct mutex *eml_lock;
 };
