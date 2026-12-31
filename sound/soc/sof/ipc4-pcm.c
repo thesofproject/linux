@@ -19,11 +19,13 @@
  * struct sof_ipc4_pcm_stream_priv - IPC4 specific private data
  * @time_info: pointer to time info struct if it is supported, otherwise NULL
  * @chain_dma_allocated: indicates the ChainDMA allocation state
+ * @started: the stream is included in the started_count of its pipelines
  */
 struct sof_ipc4_pcm_stream_priv {
 	struct sof_ipc4_timestamp_info *time_info;
 
 	bool chain_dma_allocated;
+	bool started;
 };
 
 /*
@@ -402,6 +404,7 @@ static int sof_ipc4_trigger_pipelines(struct snd_soc_component *component,
 	struct snd_sof_pcm_stream_pipeline_list *pipeline_list;
 	struct sof_ipc4_fw_data *ipc4_data = sdev->private;
 	struct ipc4_pipeline_set_state_data *trigger_list;
+	struct sof_ipc4_pcm_stream_priv *stream_priv;
 	struct snd_sof_widget *pipe_widget;
 	struct sof_ipc4_pipeline *pipeline;
 	struct snd_sof_pipeline *spipe;
@@ -457,6 +460,15 @@ static int sof_ipc4_trigger_pipelines(struct snd_soc_component *component,
 
 		return 0;
 	}
+
+	/*
+	 * ALSA also sends STOP after a failed START. Ignore it, otherwise it
+	 * would pause pipelines that other streams are still using.
+	 */
+	stream_priv = spcm->stream[dir].private;
+	if (state == SOF_IPC4_PIPE_PAUSED && !stream_priv->started &&
+	    (cmd == SNDRV_PCM_TRIGGER_STOP || cmd == SNDRV_PCM_TRIGGER_SUSPEND))
+		return 0;
 
 	/* allocate memory for the pipeline data */
 	trigger_list = kzalloc_flex(*trigger_list, pipeline_instance_ids,
@@ -536,6 +548,9 @@ static int sof_ipc4_trigger_pipelines(struct snd_soc_component *component,
 	if (state == SOF_IPC4_PIPE_PAUSED) {
 		struct sof_ipc4_timestamp_info *time_info;
 
+		if (cmd != SNDRV_PCM_TRIGGER_PAUSE_PUSH)
+			stream_priv->started = false;
+
 		/*
 		 * Invalidate the stream_start_offset to make sure that it is
 		 * going to be updated if the stream resumes
@@ -573,6 +588,9 @@ skip_pause_transition:
 		spipe = pipeline_list->pipelines[i];
 		sof_ipc4_update_pipeline_state(sdev, state, cmd, spipe, trigger_list);
 	}
+
+	if (state == SOF_IPC4_PIPE_RUNNING)
+		stream_priv->started = true;
 
 free:
 	kfree(trigger_list);
