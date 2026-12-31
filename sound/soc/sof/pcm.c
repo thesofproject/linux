@@ -768,6 +768,27 @@ int sof_pcm_dai_link_fixup(struct snd_soc_pcm_runtime *rtd, struct snd_pcm_hw_pa
 }
 EXPORT_SYMBOL(sof_pcm_dai_link_fixup);
 
+/* set up the DAI widget of a BE before its codec is powered up */
+int sof_be_dai_prepare(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
+{
+	struct snd_soc_dapm_widget *w = snd_soc_dai_get_widget(dai, substream->stream);
+	struct snd_sof_dev *sdev = snd_soc_component_get_drvdata(dai->component);
+	struct snd_sof_widget *swidget = w ? w->dobj.private : NULL;
+	int ret;
+
+	/* a widget that no FE has prepared would never be released */
+	if (!swidget || !swidget->prepared || sdev->dspless_mode_selected)
+		return 0;
+
+	/* after a suspend the BE is prepared before the FE boots the DSP */
+	ret = snd_sof_boot_dsp_firmware(sdev);
+	if (ret < 0)
+		return ret;
+
+	return sof_be_widget_setup(sdev, swidget);
+}
+EXPORT_SYMBOL(sof_be_dai_prepare);
+
 static int sof_pcm_probe(struct snd_soc_component *component)
 {
 	struct snd_sof_dev *sdev = snd_soc_component_get_drvdata(component);

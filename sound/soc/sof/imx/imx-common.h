@@ -64,6 +64,7 @@ static struct sof_dev_desc sof_of_##mach_name##_desc = {		\
 		.channels_min = cap_cmin,					\
 		.channels_max = cap_cmax,					\
 	},									\
+	.ops = &sof_imx_dai_ops,						\
 }
 
 /* use if playback and capture have the same min/max channel count */
@@ -165,6 +166,7 @@ void imx8_get_registers(struct snd_sof_dev *sdev,
 void imx8_dump(struct snd_sof_dev *sdev, u32 flags);
 
 extern const struct snd_sof_dsp_ops sof_imx_ops;
+extern const struct snd_soc_dai_ops sof_imx_dai_ops;
 
 int imx_probes_register(struct snd_sof_dev *sdev);
 void imx_probes_unregister(struct snd_sof_dev *sdev);

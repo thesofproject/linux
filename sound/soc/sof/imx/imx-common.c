@@ -12,6 +12,7 @@
 #include <sound/sof/xtensa.h>
 
 #include "../ops.h"
+#include "../sof-audio.h"
 
 #include "imx-common.h"
 
@@ -476,6 +477,11 @@ const struct snd_sof_dsp_ops sof_imx_ops = {
 		SNDRV_PCM_INFO_NO_PERIOD_WAKEUP,
 };
 EXPORT_SYMBOL(sof_imx_ops);
+
+const struct snd_soc_dai_ops sof_imx_dai_ops = {
+	.prepare = sof_be_dai_prepare,
+};
+EXPORT_SYMBOL(sof_imx_dai_ops);
 
 MODULE_LICENSE("Dual BSD/GPL");
 MODULE_DESCRIPTION("SOF helpers for IMX platforms");
