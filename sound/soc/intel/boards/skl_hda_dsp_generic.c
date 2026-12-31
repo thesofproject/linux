@@ -124,6 +124,14 @@ static int skl_hda_audio_probe(struct platform_device *pdev)
 	if (!ctx)
 		return -ENOMEM;
 
+	/*
+	 * There is no SSP codec or amplifier link in this machine. Ignore the
+	 * ones detected from ACPI, the devices may not exist and they would be
+	 * counted in num_links while no DAI link is created for them.
+	 */
+	ctx->codec_type = CODEC_NONE;
+	ctx->amp_type = CODEC_NONE;
+
 	if (HDA_EXT_CODEC(mach->mach_params.codec_mask))
 		ctx->hda_codec_present = true;
 

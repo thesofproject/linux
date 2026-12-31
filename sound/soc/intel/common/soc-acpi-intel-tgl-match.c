@@ -6,6 +6,7 @@
  *
  */
 
+#include <linux/dmi.h>
 #include <sound/soc-acpi.h>
 #include <sound/soc-acpi-intel-match.h>
 #include <sound/soc-acpi-intel-ssp-common.h>
@@ -15,6 +16,32 @@ static const struct snd_soc_acpi_codecs essx_83x6 = {
 	.num_codecs = 3,
 	.codecs = { "ESSX8316", "ESSX8326", "ESSX8336"},
 };
+
+/*
+ * Some devices report an ES83x6 codec in ACPI that does not exist. The
+ * actual codec is an HDaudio codec, so skip the ES83x6 machine and let the
+ * HDaudio generic machine driver be used.
+ */
+static const struct dmi_system_id essx_83x6_ghost_table[] = {
+	{
+		/* HUAWEI MateBook, Conexant SN6140 HDaudio codec */
+		.matches = {
+			DMI_MATCH(DMI_SYS_VENDOR, "HUAWEI"),
+			DMI_MATCH(DMI_PRODUCT_NAME, "NbDE-WXX9"),
+		},
+	},
+	{}
+};
+
+static struct snd_soc_acpi_mach *essx_83x6_quirk(void *arg)
+{
+	struct snd_soc_acpi_mach *mach = arg;
+
+	if (dmi_check_system(essx_83x6_ghost_table))
+		return NULL;
+
+	return mach;
+}
 
 static const struct snd_soc_acpi_endpoint single_endpoint = {
 	.num = 0,
@@ -509,6 +536,7 @@ struct snd_soc_acpi_mach snd_soc_acpi_intel_tgl_machines[] = {
 	{
 		.comp_ids = &essx_83x6,
 		.drv_name = "sof-essx8336",
+		.machine_quirk = essx_83x6_quirk,
 		.sof_tplg_filename = "sof-tgl-es8336", /* the tplg suffix is added at run time */
 		.tplg_quirk_mask = SND_SOC_ACPI_TPLG_INTEL_SSP_NUMBER |
 					SND_SOC_ACPI_TPLG_INTEL_SSP_MSB |
