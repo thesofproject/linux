@@ -885,6 +885,24 @@ static int sof_ipc4_pcm_dai_link_fixup(struct snd_soc_pcm_runtime *rtd,
 							    (char *)rtd->dai_link->name,
 							    params);
 
+	if (ipc4_copier->dai_type == SOF_DAI_IMX_SAI) {
+		struct snd_sof_dai_link *slink;
+		struct snd_sof_dai *sai;
+
+		list_for_each_entry(slink, &sdev->dai_link_list, list) {
+			if (strcmp(slink->link->name, rtd->dai_link->name))
+				continue;
+
+			list_for_each_entry(sai, &sdev->dai_list, list)
+				if (!strcmp(slink->link->name, sai->name))
+					sai->current_config = slink->default_hw_cfg_id;
+			break;
+		}
+
+		ipc4_ssp_dai_config_pcm_params_match(sdev, (char *)rtd->dai_link->name,
+						     params);
+	}
+
 	return 0;
 }
 
@@ -1181,6 +1199,13 @@ static int sof_ipc4_pcm_pointer(struct snd_soc_component *component,
 	spcm = snd_sof_find_spcm_dai(component, rtd);
 	if (!spcm)
 		return -EOPNOTSUPP;
+
+	if (sof_ops(sdev)->get_host_byte_counter && !sof_ops(sdev)->get_dai_frame_counter) {
+		host_ptr = snd_sof_pcm_get_host_byte_counter(sdev, component, substream);
+		div64_u64_rem(host_ptr, snd_pcm_lib_buffer_bytes(substream), &host_ptr);
+		*pointer = bytes_to_frames(substream->runtime, host_ptr);
+		return 0;
+	}
 
 	sps = &spcm->stream[substream->stream];
 	time_info = sof_ipc4_sps_to_time_info(sps);
