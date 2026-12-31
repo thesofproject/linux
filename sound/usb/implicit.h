@@ -9,6 +9,8 @@ const struct audioformat *
 snd_usb_find_implicit_fb_sync_format(struct snd_usb_audio *chip,
 				     const struct audioformat *target,
 				     const struct snd_pcm_hw_params *params,
-				     int stream, bool *fixed_rate);
+				     int stream,
+				     const struct snd_usb_endpoint *own_ep,
+				     bool *fixed_rate);
 
 #endif /* __USBAUDIO_IMPLICIT_H */
