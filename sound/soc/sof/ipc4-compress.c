@@ -576,6 +576,12 @@ static int sof_ipc4_compr_trigger(struct snd_soc_component *component,
 		return -EINVAL;
 	}
 
+	/* The stream was freed by a system suspend, it has to be opened again */
+	if (!spcm->prepared[dir] &&
+	    (cmd == SNDRV_PCM_TRIGGER_START || cmd == SNDRV_PCM_TRIGGER_PAUSE_RELEASE ||
+	     cmd == SND_COMPR_TRIGGER_DRAIN))
+		return -EPIPE;
+
 	switch (cmd) {
 	case SNDRV_PCM_TRIGGER_START:
 		/*
