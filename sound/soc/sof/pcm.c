@@ -259,6 +259,48 @@ static int sof_pcm_stream_free(struct snd_sof_dev *sdev,
 	return err;
 }
 
+static int sof_pcm_compr_stream_free(struct snd_sof_dev *sdev,
+				     struct snd_sof_pcm *spcm, int dir)
+{
+	const struct sof_ipc_pcm_ops *pcm_ops = sof_ipc_get_ops(sdev, pcm);
+	struct snd_compr_stream *cstream = spcm->stream[dir].cstream;
+	int err = 0;
+	int ret;
+
+	if (spcm->prepared[dir]) {
+		snd_pcm_state_t state = cstream->runtime->state;
+
+		/* ALSA does not suspend compressed streams, it can still be active */
+		if (state == SNDRV_PCM_STATE_PAUSED)
+			pcm_ops->trigger(sdev->component, NULL, spcm,
+					 SNDRV_PCM_TRIGGER_PAUSE_RELEASE, dir);
+
+		if (state == SNDRV_PCM_STATE_RUNNING ||
+		    state == SNDRV_PCM_STATE_DRAINING ||
+		    state == SNDRV_PCM_STATE_PAUSED || spcm->pending_stop[dir])
+			pcm_ops->trigger(sdev->component, NULL, spcm,
+					 SNDRV_PCM_TRIGGER_STOP, dir);
+
+		snd_sof_compr_platform_trigger(sdev, cstream, SNDRV_PCM_TRIGGER_STOP);
+
+		err = pcm_ops->hw_free(sdev->component, NULL, spcm, dir);
+		if (err < 0)
+			spcm_err(spcm, dir, "pcm_ops->hw_free failed %d\n", err);
+
+		spcm->prepared[dir] = false;
+		spcm->pending_stop[dir] = false;
+	}
+
+	ret = sof_widget_list_free(sdev, spcm, dir);
+	if (ret < 0) {
+		spcm_err(spcm, dir, "sof_widget_list_free failed %d\n", ret);
+		if (!err)
+			err = ret;
+	}
+
+	return err;
+}
+
 int sof_pcm_free_all_streams(struct snd_sof_dev *sdev)
 {
 	struct snd_pcm_substream *substream;
@@ -269,13 +311,17 @@ int sof_pcm_free_all_streams(struct snd_sof_dev *sdev)
 		for_each_pcm_streams(dir) {
 			substream = spcm->stream[dir].substream;
 
-			if (!substream || !substream->runtime ||
-			    spcm->stream[dir].suspend_ignored)
+			if (!spcm->stream[dir].cstream &&
+			    (!substream || !substream->runtime ||
+			     spcm->stream[dir].suspend_ignored))
 				continue;
 
 			if (spcm->stream[dir].list) {
-				ret = sof_pcm_stream_free(sdev, substream, spcm,
-							  dir, true);
+				if (spcm->stream[dir].cstream)
+					ret = sof_pcm_compr_stream_free(sdev, spcm, dir);
+				else
+					ret = sof_pcm_stream_free(sdev, substream, spcm,
+								  dir, true);
 				if (ret < 0)
 					return ret;
 			}
