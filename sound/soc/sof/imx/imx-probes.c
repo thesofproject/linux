@@ -24,7 +24,7 @@
 #define IMX_PROBES_POLL_MS	10
 
 struct imx_probes_stream {
-	spinlock_t lock;
+	spinlock_t lock;	/* protects produced */
 	struct delayed_work work;
 	struct snd_compr_stream *cstream;
 	struct device *dev;
@@ -44,7 +44,9 @@ static struct imx_probes_stream imx_stream;
 static void imx_probes_sync_wr(struct imx_probes_stream *s)
 {
 	/* the DSP counter is 32-bit and wraps */
-	s->dsp_wr += (u32)(readl(s->vaddr) - (u32)s->dsp_wr);
+	s->dsp_wr += (u32)(le32_to_cpu(READ_ONCE(*(__le32 *)s->vaddr)) - (u32)s->dsp_wr);
+	/* read the ring data only after the counter */
+	dma_rmb();
 }
 
 static void imx_probes_work(struct work_struct *work)
@@ -63,11 +65,11 @@ static void imx_probes_work(struct work_struct *work)
 
 	pending = s->dsp_wr - s->dsp_rd;
 	if (pending > s->ring_size) {
-		/* the DSP overwrote data we did not read, skip to the oldest valid */
+		/* the DSP overwrote data we did not read: keep half a ring away from its writes */
 		dev_warn_ratelimited(s->dev, "probes ring overrun, dropped %llu bytes\n",
-				     pending - s->ring_size);
-		s->dsp_rd = s->dsp_wr - s->ring_size;
-		pending = s->ring_size;
+				     pending - s->ring_size / 2);
+		s->dsp_rd = s->dsp_wr - s->ring_size / 2;
+		pending = s->ring_size / 2;
 	}
 
 	/* never overwrite data the reader has not consumed yet */
@@ -143,8 +145,7 @@ static int imx_probes_compr_shutdown(struct sof_client_dev *cdev,
 	s->cstream = NULL;
 	/* only keep a ring the firmware could have been given */
 	if (priv->teardown_failed && s->vaddr) {
-		/* firmware may still write the ring: stop polling, keep it until reboot */
-		/* shortcut: ring retained until reboot after a failed PROBE_DEINIT, upgrade with a DSP reset hook */
+		/* firmware may still write the ring: keep it until the driver is reloaded */
 		cancel_delayed_work_sync(&s->work);
 		s->retained = true;
 		return 0;
@@ -161,10 +162,7 @@ static int imx_probes_compr_set_params(struct sof_client_dev *cdev,
 	struct sof_probes_priv *priv = cdev->data;
 	struct imx_probes_stream *s = &imx_stream;
 
-	/* a ring from a PROBE_INIT that timed out may still be written: close the stream first */
-	if (s->vaddr)
-		return -EBUSY;
-
+	/* drop the ring of a previous failed attempt */
 	imx_probes_free_buf(s);
 
 	s->dev = sof_client_get_dma_dev(cdev);
@@ -174,11 +172,11 @@ static int imx_probes_compr_set_params(struct sof_client_dev *cdev,
 		return -EINVAL;
 	s->ring_size = cstream->runtime->dma_bytes;
 	s->vaddr = dma_alloc_coherent(s->dev, IMX_PROBES_HDR_SIZE + s->ring_size,
-				      &s->paddr, GFP_KERNEL);
+				      &s->paddr, GFP_KERNEL | __GFP_NOWARN);
 	if (!s->vaddr)
 		return -ENOMEM;
 	/* DSP can only address 32-bit physical addresses */
-	if (s->paddr > DMA_BIT_MASK(32)) {
+	if (s->paddr + IMX_PROBES_HDR_SIZE + s->ring_size - 1 > DMA_BIT_MASK(32)) {
 		dma_free_coherent(s->dev, IMX_PROBES_HDR_SIZE + s->ring_size,
 				  s->vaddr, s->paddr);
 		s->vaddr = NULL;
@@ -251,6 +249,11 @@ static const struct sof_probes_host_ops imx_probes_ops = {
 
 int imx_probes_register(struct snd_sof_dev *sdev)
 {
+	/*
+	 * Shutdown already cancelled the old work. A ring it retained is leaked:
+	 * the DSP may still write it.
+	 */
+	imx_stream = (struct imx_probes_stream){};
 	spin_lock_init(&imx_stream.lock);
 	INIT_DELAYED_WORK(&imx_stream.work, imx_probes_work);
 

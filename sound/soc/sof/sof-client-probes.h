@@ -65,6 +65,8 @@ struct sof_probes_priv {
 	/* serializes probe point changes from debugfs with stream shutdown */
 	struct mutex lock;
 	u32 extractor_stream_tag;
+	/* PROBE_INIT was sent for the current stream */
+	bool init_sent;
 	/* set when PROBE_DEINIT failed: the DSP may still write the host ring */
 	bool teardown_failed;
 	struct snd_soc_card card;
