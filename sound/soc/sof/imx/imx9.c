@@ -86,6 +86,11 @@ static struct snd_sof_of_mach sof_imx9_machs[] = {
 		.drv_name = "asoc-audio-graph-card2",
 	},
 	{
+		.compatible = "fsl,imx95-19x19-frdm-pro",
+		.sof_tplg_filename = "sof-imx95-cs42448.tplg",
+		.drv_name = "asoc-audio-graph-card2",
+	},
+	{
 	}
 };
 
