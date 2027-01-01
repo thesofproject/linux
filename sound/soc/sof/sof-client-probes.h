@@ -26,6 +26,8 @@ struct sof_probes_host_ops {
 	int (*pointer)(struct sof_client_dev *cdev, struct snd_compr_stream *cstream,
 		       struct snd_compr_tstamp64 *tstamp,
 		       struct snd_soc_dai *dai);
+	/* stream tag is the host ring's physical address (i.MX), not a DMA stream index */
+	bool raw_stream_tag;
 };
 
 struct sof_probe_point_desc {

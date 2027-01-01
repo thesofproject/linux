@@ -677,13 +677,20 @@ out:
 	return ret;
 }
 
+static u32 sof_ipc4_mbox_size(struct snd_sof_dev *sdev)
+{
+	struct sof_ipc4_fw_data *ipc4_data = sdev->private;
+
+	return ipc4_data->max_mbox_size ? ipc4_data->max_mbox_size : SOF_IPC4_MSG_MAX_SIZE;
+}
+
 static int sof_ipc4_init_msg_memory(struct snd_sof_dev *sdev)
 {
 	struct sof_ipc4_msg *ipc4_msg;
 	struct snd_sof_ipc_msg *msg = &sdev->ipc->msg;
 
 	/* TODO: get max_payload_size from firmware */
-	sdev->ipc->max_payload_size = SOF_IPC4_MSG_MAX_SIZE;
+	sdev->ipc->max_payload_size = sof_ipc4_mbox_size(sdev);
 
 	/* Allocate memory for the ipc4 container and the maximum payload */
 	msg->reply_data = devm_kzalloc(sdev->dev, sdev->ipc->max_payload_size +
@@ -800,6 +807,25 @@ static void sof_ipc4_module_notification_handler(struct snd_sof_dev *sdev,
 	}
 }
 
+static void sof_ipc4_host_period_elapsed(struct snd_sof_dev *sdev, u32 gtw_id)
+{
+	struct snd_sof_pcm_stream *stream;
+	unsigned int device = gtw_id >> 1;
+	unsigned int direction = gtw_id & 1;
+	struct snd_sof_pcm *spcm;
+
+	list_for_each_entry(spcm, &sdev->pcm_list, list) {
+		if (le32_to_cpu(spcm->pcm.pcm_id) != device)
+			continue;
+
+		stream = &spcm->stream[direction];
+		if (stream->substream && stream->substream->runtime &&
+		    !stream->substream->runtime->no_period_wakeup)
+			snd_sof_pcm_period_elapsed(stream->substream);
+		return;
+	}
+}
+
 static void sof_ipc4_rx_msg(struct snd_sof_dev *sdev)
 {
 	struct sof_ipc4_msg *ipc4_msg = sdev->ipc->msg.rx_data;
@@ -839,6 +865,9 @@ static void sof_ipc4_rx_msg(struct snd_sof_dev *sdev)
 		break;
 	case SOF_IPC4_NOTIFY_EXCEPTION_CAUGHT:
 		snd_sof_dsp_panic(sdev, 0, true);
+		break;
+	case SOF_IPC4_NOTIFY_HOST_PERIOD_ELAPSED:
+		sof_ipc4_host_period_elapsed(sdev, ipc4_msg->extension);
 		break;
 	case SOF_IPC4_NOTIFY_MODULE_NOTIFICATION:
 		data_size = sizeof(struct sof_ipc4_notify_module_data);
@@ -953,10 +982,10 @@ static int sof_ipc4_init(struct snd_sof_dev *sdev)
 	}
 
 	sdev->dsp_box.offset = inbox_offset;
-	sdev->dsp_box.size = SOF_IPC4_MSG_MAX_SIZE;
+	sdev->dsp_box.size = sof_ipc4_mbox_size(sdev);
 	sdev->host_box.offset = snd_sof_dsp_get_window_offset(sdev,
 							SOF_IPC4_OUTBOX_WINDOW_IDX);
-	sdev->host_box.size = SOF_IPC4_MSG_MAX_SIZE;
+	sdev->host_box.size = sof_ipc4_mbox_size(sdev);
 
 	sdev->debug_box.offset = snd_sof_dsp_get_window_offset(sdev,
 							SOF_IPC4_DEBUG_WINDOW_IDX);
@@ -965,10 +994,10 @@ static int sof_ipc4_init(struct snd_sof_dev *sdev)
 							SOF_IPC4_INBOX_WINDOW_IDX);
 	sdev->fw_info_box.size = sizeof(struct sof_ipc4_fw_registers);
 
-	dev_dbg(sdev->dev, "mailbox upstream %#x - size %#x\n",
-		sdev->dsp_box.offset, SOF_IPC4_MSG_MAX_SIZE);
-	dev_dbg(sdev->dev, "mailbox downstream %#x - size %#x\n",
-		sdev->host_box.offset, SOF_IPC4_MSG_MAX_SIZE);
+	dev_dbg(sdev->dev, "mailbox upstream %#x - size %#zx\n",
+		sdev->dsp_box.offset, sdev->dsp_box.size);
+	dev_dbg(sdev->dev, "mailbox downstream %#x - size %#zx\n",
+		sdev->host_box.offset, sdev->host_box.size);
 	dev_dbg(sdev->dev, "debug box %#x\n", sdev->debug_box.offset);
 
 	return 0;

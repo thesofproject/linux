@@ -247,6 +247,7 @@ static const struct sof_probes_host_ops imx_probes_ops = {
 	.set_params = imx_probes_compr_set_params,
 	.trigger = imx_probes_compr_trigger,
 	.pointer = imx_probes_compr_pointer,
+	.raw_stream_tag = true,
 };
 
 int imx_probes_register(struct snd_sof_dev *sdev)

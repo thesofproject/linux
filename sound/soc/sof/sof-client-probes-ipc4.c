@@ -138,13 +138,18 @@ static int ipc4_probes_init(struct sof_client_dev *cdev, u32 stream_tag,
 	struct sof_man4_module *mentry = sof_ipc4_probe_get_module_info(cdev);
 	struct sof_ipc4_msg msg;
 	struct sof_ipc4_probe_cfg cfg;
+	struct sof_probes_priv *priv = cdev->data;
 
 	if (!mentry)
 		return -ENODEV;
 
 	memset(&cfg, '\0', sizeof(cfg));
-	cfg.gtw_cfg.node_id = SOF_IPC4_PROBE_NODE_ID_INDEX(stream_tag - 1) |
-		SOF_IPC4_PROBE_NODE_ID_TYPE(SOF_IPC4_DMA_HDA_HOST_INPUT);
+	if (priv->host_ops->raw_stream_tag) {
+		cfg.gtw_cfg.node_id = stream_tag;
+	} else {
+		cfg.gtw_cfg.node_id = SOF_IPC4_PROBE_NODE_ID_INDEX(stream_tag - 1) |
+			SOF_IPC4_PROBE_NODE_ID_TYPE(SOF_IPC4_DMA_HDA_HOST_INPUT);
+	}
 
 	cfg.gtw_cfg.dma_buffer_size = buffer_size;
 

@@ -5,13 +5,18 @@
 // Common helpers for the audio DSP on i.MX8
 
 #include <linux/firmware/imx/dsp.h>
+#include <linux/firmware.h>
 #include <linux/module.h>
 #include <linux/of_address.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/pm_domain.h>
+#include <sound/sof/ipc4/header.h>
 #include <sound/sof/xtensa.h>
 
 #include "../ops.h"
+#include "../sof-priv.h"
+#include "../ipc4-priv.h"
+#include "../ipc4-fw-reg.h"
 
 #include "imx-common.h"
 
@@ -84,9 +89,41 @@ static void imx_handle_reply(struct imx_dsp_ipc *ipc)
 {
 	struct snd_sof_dev *sdev = imx_dsp_get_data(ipc);
 
+	if (sdev->pdata->ipc_type == SOF_IPC_TYPE_4)
+		return;
+
 	guard(spinlock_irqsave)(&sdev->ipc_lock);
 	snd_sof_ipc_process_reply(sdev, 0);
 }
+
+#if IS_ENABLED(CONFIG_SND_SOC_SOF_IPC4)
+static void imx_handle_ipc4_msg(struct snd_sof_dev *sdev)
+{
+	struct sof_ipc4_msg *ipc4_msg;
+	u64 header;
+
+	sof_mailbox_read(sdev, sdev->dsp_box.offset - IMX_IPC4_HDR_SIZE,
+			 &header, sizeof(header));
+
+	if (lower_32_bits(header) & SOF_IPC4_MSG_DIR_MASK) {
+		guard(spinlock_irqsave)(&sdev->ipc_lock);
+
+		if (sdev->msg) {
+			ipc4_msg = sdev->msg->reply_data;
+			ipc4_msg->header_u64 = header;
+		}
+
+		snd_sof_ipc_process_reply(sdev, 0);
+	} else {
+		struct sof_ipc4_msg notification_data = {{ 0 }};
+
+		notification_data.header_u64 = header;
+		sdev->ipc->msg.rx_data = &notification_data;
+		snd_sof_ipc_msgs_rx(sdev);
+		sdev->ipc->msg.rx_data = NULL;
+	}
+}
+#endif
 
 static void imx_handle_request(struct imx_dsp_ipc *ipc)
 {
@@ -95,7 +132,8 @@ static void imx_handle_request(struct imx_dsp_ipc *ipc)
 
 	sdev = imx_dsp_get_data(ipc);
 
-	if (get_chip_info(sdev)->ipc_info.has_panic_code) {
+	if (sdev->pdata->ipc_type == SOF_IPC_TYPE_3 &&
+	    get_chip_info(sdev)->ipc_info.has_panic_code) {
 		sof_mailbox_read(sdev, sdev->debug_box.offset + 0x4,
 				 &panic_code,
 				 sizeof(panic_code));
@@ -105,6 +143,13 @@ static void imx_handle_request(struct imx_dsp_ipc *ipc)
 			return;
 		}
 	}
+
+#if IS_ENABLED(CONFIG_SND_SOC_SOF_IPC4)
+	if (sdev->pdata->ipc_type == SOF_IPC_TYPE_4) {
+		imx_handle_ipc4_msg(sdev);
+		return;
+	}
+#endif
 
 	snd_sof_ipc_msgs_rx(sdev);
 }
@@ -118,7 +163,23 @@ static int imx_send_msg(struct snd_sof_dev *sdev, struct snd_sof_ipc_msg *msg)
 {
 	struct imx_common_data *common = sdev->pdata->hw_pdata;
 
-	sof_mailbox_write(sdev, sdev->host_box.offset, msg->msg_data, msg->msg_size);
+	if (sdev->pdata->ipc_type == SOF_IPC_TYPE_4) {
+		struct sof_ipc4_msg *msg_data = msg->msg_data;
+
+		sof_mailbox_write(sdev,
+				  sdev->host_box.offset - IMX_IPC4_HDR_SIZE,
+				  &msg_data->header_u64,
+				  sizeof(msg_data->header_u64));
+
+		if (msg_data->data_size)
+			sof_mailbox_write(sdev, sdev->host_box.offset,
+					  msg_data->data_ptr,
+					  msg_data->data_size);
+	} else {
+		sof_mailbox_write(sdev, sdev->host_box.offset,
+				  msg->msg_data, msg->msg_size);
+	}
+
 	imx_dsp_ring_doorbell(common->ipc_handle, 0x0);
 
 	return 0;
@@ -128,7 +189,10 @@ static int imx_get_bar_index(struct snd_sof_dev *sdev, u32 type)
 {
 	switch (type) {
 	case SOF_FW_BLK_TYPE_IRAM:
+	case SOF_FW_BLK_TYPE_DRAM:
 	case SOF_FW_BLK_TYPE_SRAM:
+		if (!sdev->bar[type])
+			return sdev->mailbox_bar;
 		return type;
 	default:
 		return -EINVAL;
@@ -137,11 +201,29 @@ static int imx_get_bar_index(struct snd_sof_dev *sdev, u32 type)
 
 static int imx_get_mailbox_offset(struct snd_sof_dev *sdev)
 {
+	if (sdev->pdata->ipc_type == SOF_IPC_TYPE_4)
+		return get_chip_info(sdev)->ipc_info.ipc4_inbox_offset;
+
 	return get_chip_info(sdev)->ipc_info.boot_mbox_offset;
 }
 
 static int imx_get_window_offset(struct snd_sof_dev *sdev, u32 id)
 {
+	if (sdev->pdata->ipc_type == SOF_IPC_TYPE_4) {
+		const struct imx_ipc_info *ipc_info = &get_chip_info(sdev)->ipc_info;
+
+		switch (id) {
+		case SOF_IPC4_INBOX_WINDOW_IDX:
+			return ipc_info->ipc4_fw_regs_offset;
+		case SOF_IPC4_OUTBOX_WINDOW_IDX:
+			return ipc_info->ipc4_outbox_offset;
+		case SOF_IPC4_DEBUG_WINDOW_IDX:
+			return ipc_info->ipc4_debug_offset;
+		default:
+			return -EINVAL;
+		}
+	}
+
 	return get_chip_info(sdev)->ipc_info.window_offset;
 }
 
@@ -280,6 +362,7 @@ static int imx_parse_ioremap_memory(struct snd_sof_dev *sdev)
 {
 	const struct imx_chip_info *chip_info;
 	struct platform_device *pdev;
+	struct imx_common_data *common = sdev->pdata->hw_pdata;
 	struct resource *res, _res;
 	int i, blk_type, ret;
 
@@ -318,6 +401,8 @@ static int imx_parse_ioremap_memory(struct snd_sof_dev *sdev)
 					     PTR_ERR(sdev->bar[blk_type]),
 					     "failed to ioremap %s region\n",
 					     chip_info->memory[i].name);
+
+		common->bar_size[blk_type] = resource_size(res);
 	}
 
 	return 0;
@@ -412,6 +497,7 @@ static int imx_probe(struct snd_sof_dev *sdev)
 
 	sdev->num_cores = 1;
 	sdev->mailbox_bar = SOF_FW_BLK_TYPE_SRAM;
+
 	sdev->dsp_box.offset = get_chip_info(sdev)->ipc_info.boot_mbox_offset;
 
 	return imx_chip_probe(sdev);
@@ -433,10 +519,230 @@ static void imx_remove(struct snd_sof_dev *sdev)
 	}
 }
 
+#if IS_ENABLED(CONFIG_SND_SOC_SOF_IPC4)
+static int imx_ipc4_load_fw_to_dsp(struct snd_sof_dev *sdev)
+{
+	u32 payload_offset = sdev->basefw.payload_offset;
+	const struct firmware *fw = sdev->basefw.fw;
+	const struct sof_man4_fw_binary_header *man4_hdr;
+	const struct snd_sof_fw_header *header;
+	const struct snd_sof_mod_hdr *module;
+	struct imx_common_data *common = sdev->pdata->hw_pdata;
+	size_t remaining;
+	u32 man4_hdr_offset;
+	int count, ret;
+
+	if (!fw)
+		return -EINVAL;
+
+	man4_hdr_offset = payload_offset + IMX_MAN4_FW_HDR_OFFSET;
+	if (fw->size < man4_hdr_offset + sizeof(*man4_hdr)) {
+		dev_err(sdev->dev, "firmware too small for $AM1 header (size %zu)\n",
+			fw->size);
+		return -EINVAL;
+	}
+
+	man4_hdr = (const struct sof_man4_fw_binary_header *)
+		   (fw->data + man4_hdr_offset);
+
+	payload_offset = man4_hdr_offset + man4_hdr->len +
+			 man4_hdr->num_module_entries * sizeof(struct sof_man4_module);
+
+	if (fw->size < payload_offset + sizeof(*header)) {
+		dev_err(sdev->dev, "firmware too small for payload header\n");
+		return -EINVAL;
+	}
+
+	header = (const struct snd_sof_fw_header *)(fw->data + payload_offset);
+
+	if (memcmp(header->sig, SND_SOF_FW_SIG, SND_SOF_FW_SIG_SIZE)) {
+		dev_err(sdev->dev, "invalid firmware payload signature\n");
+		return -EINVAL;
+	}
+
+	module = (const struct snd_sof_mod_hdr *)(fw->data + payload_offset +
+						  sizeof(*header));
+	remaining = fw->size - sizeof(*header) - payload_offset;
+
+	for (count = 0; count < header->num_modules; count++) {
+		const struct snd_sof_blk_hdr *block;
+		int blk;
+
+		if (remaining < sizeof(*module)) {
+			dev_err(sdev->dev, "not enough data for a module\n");
+			return -EINVAL;
+		}
+
+		block = (const struct snd_sof_blk_hdr *)((const u8 *)module +
+							 sizeof(*module));
+		remaining -= sizeof(*module);
+
+		for (blk = 0; blk < module->num_blocks; blk++) {
+			u32 offset;
+			int bar;
+
+			if (remaining < sizeof(*block)) {
+				dev_err(sdev->dev, "not enough data for block\n");
+				return -EINVAL;
+			}
+			remaining -= sizeof(*block);
+
+			switch (block->type) {
+			case SOF_FW_BLK_TYPE_IRAM:
+			case SOF_FW_BLK_TYPE_DRAM:
+			case SOF_FW_BLK_TYPE_SRAM:
+				offset = block->offset;
+				break;
+			default:
+				if (remaining < block->size)
+					return -EINVAL;
+				remaining -= block->size;
+				block = (const struct snd_sof_blk_hdr *)
+					((const u8 *)block + sizeof(*block) +
+					 block->size);
+				continue;
+			}
+
+			if (block->size % sizeof(u32)) {
+				dev_err(sdev->dev, "unaligned block size %#x\n",
+					block->size);
+				return -EINVAL;
+			}
+
+			if (remaining < block->size) {
+				dev_err(sdev->dev, "truncated block type %#x\n",
+					block->type);
+				return -EINVAL;
+			}
+
+			bar = imx_get_bar_index(sdev, block->type);
+			if (bar < 0 || offset > common->bar_size[bar] ||
+			    block->size > common->bar_size[bar] - offset) {
+				dev_err(sdev->dev,
+					"block type %#x offset %#x size %#x outside BAR\n",
+					block->type, offset, block->size);
+				return -EINVAL;
+			}
+
+			ret = snd_sof_dsp_block_write(sdev, block->type, offset,
+						      (void *)(block + 1),
+						      block->size);
+			if (ret < 0) {
+				dev_err(sdev->dev,
+					"failed to write block type %#x\n",
+					block->type);
+				return ret;
+			}
+
+			remaining -= block->size;
+
+			block = (const struct snd_sof_blk_hdr *)
+				((const u8 *)block + sizeof(*block) + block->size);
+		}
+
+		module = (const struct snd_sof_mod_hdr *)block;
+	}
+
+	return 0;
+}
+
+static int imx_pre_fw_run(struct snd_sof_dev *sdev)
+{
+	if (sdev->pdata->ipc_type != SOF_IPC_TYPE_4)
+		return 0;
+
+	return imx_ipc4_load_fw_to_dsp(sdev);
+}
+
+int imx_ipc4_init_data(struct snd_sof_dev *sdev)
+{
+	struct sof_ipc4_fw_data *ipc4_data;
+
+	if (sdev->pdata->ipc_type != SOF_IPC_TYPE_4)
+		return 0;
+
+	ipc4_data = devm_kzalloc(sdev->dev, sizeof(*ipc4_data), GFP_KERNEL);
+	if (!ipc4_data)
+		return -ENOMEM;
+
+	ipc4_data->manifest_fw_hdr_offset = IMX_MAN4_FW_HDR_OFFSET;
+	ipc4_data->mtrace_type = SOF_IPC4_MTRACE_NOT_AVAILABLE;
+	ipc4_data->max_libs_count = 1;
+	ipc4_data->max_mbox_size = SOF_IPC4_MSG_MAX_SIZE - IMX_IPC4_HDR_SIZE;
+
+	sdev->private = ipc4_data;
+
+	return 0;
+}
+EXPORT_SYMBOL(imx_ipc4_init_data);
+#else
+int imx_ipc4_init_data(struct snd_sof_dev *sdev)
+{
+	return 0;
+}
+EXPORT_SYMBOL(imx_ipc4_init_data);
+
+static int imx_pre_fw_run(struct snd_sof_dev *sdev)
+{
+	return 0;
+}
+#endif /* CONFIG_SND_SOC_SOF_IPC4 */
+
+static u32 imx_host_byte_counter_offset(struct snd_sof_dev *sdev, unsigned int host_dma_id)
+{
+	return sdev->fw_info_box.offset +
+	       offsetof(struct sof_ipc4_fw_registers, host_byte_cnt) +
+	       host_dma_id * sizeof(u64);
+}
+
+static int imx_pcm_hw_params(struct snd_sof_dev *sdev,
+			     struct snd_pcm_substream *substream,
+			     struct snd_pcm_hw_params *params,
+			     struct snd_sof_platform_stream_params *platform_params)
+{
+	if (sdev->pdata->ipc_type == SOF_IPC_TYPE_4) {
+		unsigned int host_dma_id = substream->pcm->device * 2 + substream->stream;
+
+		if (host_dma_id >= SOF_IPC4_MAX_HOST_BYTE_CNT_SLOTS) {
+			dev_err(sdev->dev,
+				"PCM device %d has no host byte counter (max %d gateways)\n",
+				substream->pcm->device, SOF_IPC4_MAX_HOST_BYTE_CNT_SLOTS);
+			return -EINVAL;
+		}
+
+		sof_mailbox_write(sdev, imx_host_byte_counter_offset(sdev, host_dma_id),
+				  &(u64){ 0 }, sizeof(u64));
+
+		platform_params->stream_tag = host_dma_id + 1;
+
+		platform_params->use_phy_address = true;
+		platform_params->phy_addr = substream->runtime->dma_addr;
+	}
+
+	return 0;
+}
+
+static u64 imx_get_host_byte_counter(struct snd_sof_dev *sdev,
+				     struct snd_soc_component *component,
+				     struct snd_pcm_substream *substream)
+{
+	unsigned int host_dma_id = substream->pcm->device * 2 + substream->stream;
+	u64 counter = 0;
+
+	if (host_dma_id >= SOF_IPC4_MAX_HOST_BYTE_CNT_SLOTS)
+		return 0;
+
+	sof_mailbox_read(sdev, imx_host_byte_counter_offset(sdev, host_dma_id),
+			 &counter, sizeof(counter));
+
+	return counter;
+}
+
 const struct snd_sof_dsp_ops sof_imx_ops = {
 	.probe = imx_probe,
 	.remove = imx_remove,
 
+	.pre_fw_run = imx_pre_fw_run,
 	.run = imx_chip_core_kick,
 	.reset = imx_chip_core_reset,
 
@@ -460,6 +766,9 @@ const struct snd_sof_dsp_ops sof_imx_ops = {
 
 	.pcm_open = sof_stream_pcm_open,
 	.pcm_close = sof_stream_pcm_close,
+	.pcm_hw_params = imx_pcm_hw_params,
+	.get_host_byte_counter = imx_get_host_byte_counter,
+	.pcm_contiguous_buffer = true,
 
 	.runtime_suspend = imx_runtime_suspend,
 	.runtime_resume = imx_runtime_resume,
